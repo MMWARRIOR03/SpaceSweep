@@ -1,0 +1,5 @@
+.build/
+.swiftpm/
+SpaceSweep.app/
+xcuserdata/
+.DS_Store

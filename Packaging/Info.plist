@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>CFBundleName</key><string>SpaceSweep</string>
+    <key>CFBundleDisplayName</key><string>SpaceSweep</string>
+    <key>CFBundleIdentifier</key><string>com.mrinalmohit.spacesweep</string>
+    <key>CFBundleExecutable</key><string>SpaceSweep</string>
+    <key>CFBundleIconFile</key><string>AppIcon</string>
+    <key>CFBundlePackageType</key><string>APPL</string>
+    <key>CFBundleShortVersionString</key><string>1.0</string>
+    <key>CFBundleVersion</key><string>1</string>
+    <key>LSMinimumSystemVersion</key><string>14.0</string>
+    <key>LSApplicationCategoryType</key><string>public.app-category.utilities</string>
+    <key>NSHighResolutionCapable</key><true/>
+    <key>NSDesktopFolderUsageDescription</key><string>SpaceSweep measures files on your Desktop to find what is using space.</string>
+    <key>NSDocumentsFolderUsageDescription</key><string>SpaceSweep measures files in Documents to find what is using space.</string>
+    <key>NSDownloadsFolderUsageDescription</key><string>SpaceSweep measures files in Downloads to find what is using space.</string>
+</dict>
+</plist>
