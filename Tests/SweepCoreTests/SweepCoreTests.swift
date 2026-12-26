@@ -233,6 +233,25 @@ final class SweepCoreTests: XCTestCase {
         for t in [area, nil] { XCTAssertTrue(area.contains(CGRect(origin: CardPlacement.beside(t, start: .zero, size: size, in: area), size: size))) }
     }
 
+    func testFollowerIsSmoothAndFrameRateIndependent() {
+        var slow = Follower(0), fast = Follower(0), last = 0.0
+        for _ in 0..<15 { slow.chase(100, for: 1.0 / 60, stiffness: 24) }
+        for _ in 0..<30 {
+            fast.chase(100, for: 1.0 / 120, stiffness: 24)
+            XCTAssertGreaterThanOrEqual(fast.value, last); XCTAssertLessThanOrEqual(fast.value, 100); last = fast.value
+        }
+        XCTAssertEqual(slow.value, fast.value, accuracy: 0.0001)
+        XCTAssertGreaterThan(fast.value, 97) // Nearly there after a quarter of a second.
+        // A new goal halfway through: no jump in position or speed.
+        var f = Follower(0)
+        for _ in 0..<6 { f.chase(100, for: 1.0 / 120, stiffness: 24) }
+        let before = f
+        f.chase(-50, for: 0.0001, stiffness: 24)
+        XCTAssertEqual(f.value, before.value, accuracy: 0.2); XCTAssertEqual(f.speed, before.speed, accuracy: before.speed * 0.02)
+        for _ in 0..<240 { f.chase(-50, for: 1.0 / 120, stiffness: 24) }
+        XCTAssertEqual(f.value, -50, accuracy: 0.001)
+    }
+
     func testBarKeepsSmallPartsVisible() {
         let w = BarLayout.widths([17.7, 5.9, 9.7, 0.7, 2.8, 9.2, 72.7], total: 700, minimum: 14)
         XCTAssertEqual(w.reduce(0, +), 700, accuracy: 0.001)

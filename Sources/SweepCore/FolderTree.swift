@@ -379,3 +379,22 @@ public enum CardPlacement {
         CGPoint(x: max(area.minX, min(p.x, area.maxX - size.width)), y: max(area.minY, min(p.y, area.maxY - size.height)))
     }
 }
+
+/// A value that chases a goal smoothly and never overshoots. Changing the goal halfway keeps the current speed,
+/// so there is no jolt, and the result is the same at any frame rate.
+public struct Follower: Sendable {
+    public private(set) var value: Double
+    public private(set) var speed = 0.0
+    public init(_ value: Double = 0) { self.value = value }
+
+    /// `stiffness` sets how quickly it arrives: about 5 divided by it, in seconds.
+    public mutating func chase(_ goal: Double, for time: Double, stiffness: Double) {
+        guard time > 0 else { return }
+        let gap = value - goal, decay = exp(-stiffness * time)
+        let carry = (speed + stiffness * gap) * time
+        value = goal + (gap + carry) * decay
+        speed = (speed - stiffness * carry) * decay
+    }
+
+    public mutating func jump(to goal: Double) { value = goal; speed = 0 }
+}

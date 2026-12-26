@@ -180,7 +180,8 @@ struct MapBrowser: View {
             return CGPoint(x: r.maxX - 2, y: max(list.minY + 84, min(r.midY, list.maxY - 14)))
         }
         let target: CGRect? = (links.cell ?? links.tile).map { g[$0] }
-        return LinkLayer(map: map, node: node, start: start, target: target, canvas: canvas, area: area)
+        let edge = CGPoint(x: list.maxX - 10, y: list.midY)
+        return LinkLayer(map: map, node: node, start: start, edge: edge, target: target, canvas: canvas, area: area)
     }
 
     /// Opening a folder grows out of the tile that was clicked. Going back settles in from slightly too large.
@@ -298,7 +299,6 @@ struct HiddenChip: View {
 struct FolderList: View {
     let map: MapModel
     let node: FolderNode
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         let _ = map.version // Redraws the list after something is removed.
@@ -328,11 +328,7 @@ struct FolderList: View {
                 .padding(8)
                 .padding(.bottom, map.picked.isEmpty && map.report == nil ? 0 : 76)
             }
-            // Pointing at a tile brings its row into view, so the wire has somewhere to go.
-            .onChange(of: map.focus?.branch(under: node).map { ObjectIdentifier($0) }) { _, row in
-                guard let row, map.pointer != nil else { return }
-                withAnimation(reduceMotion ? nil : Motion.glide) { scroller.scrollTo(row) }
-            }
+            .background { RowFollower(map: map, node: node, scroller: scroller) }
             }
             .id(ObjectIdentifier(node))
             .transition(.opacity)
@@ -374,6 +370,22 @@ struct FolderList: View {
 
     private func note(_ text: String) -> some View {
         Text(text).font(.system(size: 13)).foregroundStyle(Theme.muted).multilineTextAlignment(.center).padding(24)
+    }
+}
+
+/// Pointing at a tile brings its row into view, so the wire has somewhere to go.
+/// Kept apart from the list so that moving the pointer doesn't rebuild every row.
+struct RowFollower: View {
+    let map: MapModel
+    let node: FolderNode
+    let scroller: ScrollViewProxy
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        Color.clear.onChange(of: map.focus?.branch(under: node).map { ObjectIdentifier($0) }) { _, row in
+            guard let row, map.pointer != nil else { return }
+            withAnimation(reduceMotion ? nil : .easeOut(duration: 0.18)) { scroller.scrollTo(row) }
+        }
     }
 }
 
@@ -428,7 +440,7 @@ struct FolderRow: View {
         .background(fill, in: RoundedRectangle(cornerRadius: 10))
         .link(\.row, when: lit)
         .offset(x: nudge, y: 0)
-        .animation(Motion.snap, value: lit)
+        .animation(.easeOut(duration: 0.16), value: lit)
         .animation(Motion.snap, value: picked)
         .onHover { inside in
             if inside { map.hover(node) } else if map.hovered === node { map.hover(nil) }
@@ -487,7 +499,11 @@ struct TileMapView: View {
         var found: FolderNode?
         if let b = blocks.first(where: { $0.tile.frame.contains(p) }) {
             let local = CGPoint(x: p.x - b.tile.frame.minX - 3, y: p.y - b.tile.frame.minY - 3)
-            found = b.cells.first { $0.frame.contains(local) }?.node ?? b.tile.node
+            // In the thin margin around inner tiles, stay with the nearest one. Otherwise the wire would
+            // swing to the outer tile and back every time the pointer crosses it.
+            let near = b.cells.first { $0.frame.contains(local) } ?? b.cells.first { $0.frame.insetBy(dx: -13, dy: -6).contains(local) }
+                ?? b.cells.first { $0.frame.insetBy(dx: -13, dy: -13).contains(local) && local.y > b.size.height - 14 }
+            found = near?.node ?? b.tile.node
         }
         map.hover(found, at: p)
     }
@@ -509,23 +525,15 @@ struct BlockView: View {
     let tint: Color
     let whole: Int64
     let canvas: CGSize
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         let node = block.tile.node, size = block.size
-        let lit = map.focus?.isInside(node) ?? false
-        let picked = map.isPicked(node)
-        let top: Double = lit ? 0.62 : 0.48
-        let low: Double = lit ? 0.32 : 0.18
         let radius: CGFloat = min(14, min(size.width, size.height) / 4)
         let shape = RoundedRectangle(cornerRadius: radius)
-        let glow: Double = lit ? 0.5 : 0
-        let grow: CGFloat = lit && !reduceMotion ? 1.012 : 1
-        let rim: LinearGradient = LinearGradient(colors: [Color.white.opacity(lit ? 0.65 : 0.35), tint.opacity(0.25)], startPoint: .top, endPoint: .bottom)
         ZStack(alignment: .topLeading) {
             Button { act(on: node, at: block.tile.frame) } label: {
                 shape
-                    .fill(LinearGradient(colors: [tint.opacity(top), tint.opacity(low)], startPoint: .topLeading, endPoint: .bottomTrailing))
+                    .fill(LinearGradient(colors: [tint.opacity(0.48), tint.opacity(0.18)], startPoint: .topLeading, endPoint: .bottomTrailing))
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
@@ -546,14 +554,8 @@ struct BlockView: View {
             label(node, size).allowsHitTesting(false)
         }
         .frame(width: size.width, height: size.height, alignment: .topLeading)
-        .link(\.tile, when: lit)
         .clipShape(shape)
-        .overlay(shape.strokeBorder(rim, lineWidth: 1).allowsHitTesting(false))
-        .overlay(shape.strokeBorder(Theme.coral.opacity(picked ? 1 : 0), lineWidth: 3).allowsHitTesting(false))
-        .shadow(color: tint.opacity(glow), radius: 14)
-        .scaleEffect(grow)
-        .animation(Motion.snap, value: lit)
-        .animation(Motion.snap, value: picked)
+        .modifier(BlockLight(map: map, node: node, tint: tint, radius: radius))
         .contextMenu { TileMenu(map: map, node: node) }
     }
 
@@ -615,6 +617,50 @@ struct BlockView: View {
     }
 }
 
+/// Lights a tile up while it is pointed at. Only this part is redrawn as the pointer moves, not the tile's contents.
+struct BlockLight: ViewModifier {
+    let map: MapModel
+    let node: FolderNode
+    let tint: Color
+    let radius: CGFloat
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    func body(content: Content) -> some View {
+        let lit = map.focus?.isInside(node) ?? false
+        let picked = map.isPicked(node)
+        let shape = RoundedRectangle(cornerRadius: radius)
+        let rim = LinearGradient(colors: [Color.white.opacity(lit ? 0.65 : 0.35), tint.opacity(lit ? 0.6 : 0.25)], startPoint: .top, endPoint: .bottom)
+        let grow: CGFloat = lit && !reduceMotion ? 1.008 : 1
+        content
+            .link(\.tile, when: lit)
+            .overlay(shape.fill(tint.opacity(lit ? 0.14 : 0)).allowsHitTesting(false))
+            .overlay(shape.strokeBorder(rim, lineWidth: lit ? 1.5 : 1).allowsHitTesting(false))
+            .overlay(shape.strokeBorder(Theme.coral.opacity(picked ? 1 : 0), lineWidth: 3).allowsHitTesting(false))
+            .scaleEffect(grow)
+            .animation(.easeOut(duration: 0.16), value: lit)
+            .animation(Motion.snap, value: picked)
+    }
+}
+
+/// The same for something inside a large tile.
+struct CellLight: ViewModifier {
+    let map: MapModel
+    let node: FolderNode
+    let tint: Color
+
+    func body(content: Content) -> some View {
+        let lit = map.focus === node
+        let picked = map.isPicked(node)
+        let shape = RoundedRectangle(cornerRadius: 8)
+        let edge: Color = picked ? Theme.coral : Color.white.opacity(lit ? 0.75 : 0.10)
+        content
+            .link(\.cell, when: lit)
+            .overlay(shape.fill(tint.opacity(lit ? 0.32 : 0)).allowsHitTesting(false))
+            .overlay(shape.strokeBorder(edge, lineWidth: picked ? 2 : 1).allowsHitTesting(false))
+            .animation(.easeOut(duration: 0.16), value: lit)
+    }
+}
+
 /// Something inside a large tile. It can be opened directly.
 struct CellView: View {
     let map: MapModel
@@ -624,15 +670,10 @@ struct CellView: View {
     let action: () -> Void
 
     var body: some View {
-        let lit = map.focus === node
-        let picked = map.isPicked(node)
         let roomy = size.width > 84 && size.height > 56
-        let shape = RoundedRectangle(cornerRadius: 8)
-        let edge: Color = picked ? Theme.coral : Color.white.opacity(lit ? 0.7 : 0.10)
-        let fill: Color = lit ? tint.opacity(0.55) : Theme.ink.opacity(0.42)
         Button(action: action) {
             ZStack(alignment: .topLeading) {
-                shape.fill(fill)
+                RoundedRectangle(cornerRadius: 8).fill(Theme.ink.opacity(0.42))
                 if roomy {
                     VStack(alignment: .leading, spacing: 2) {
                         icon.frame(width: 20, height: 20)
@@ -645,12 +686,10 @@ struct CellView: View {
                 }
             }
             .frame(width: size.width, height: size.height)
-            .link(\.cell, when: lit)
-            .overlay(shape.strokeBorder(edge, lineWidth: picked ? 2 : 1))
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .animation(Motion.snap, value: lit)
+        .modifier(CellLight(map: map, node: node, tint: tint))
         .contextMenu { TileMenu(map: map, node: node) }
         .accessibilityLabel("\(node.name), \(formatBytes(node.bytes))")
     }
