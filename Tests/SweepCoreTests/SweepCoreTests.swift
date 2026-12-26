@@ -190,6 +190,33 @@ final class SweepCoreTests: XCTestCase {
         XCTAssertEqual(TileMap.layout([0, 0], in: area), [.zero, .zero]); XCTAssertEqual(TileMap.layout([1], in: .zero), [.zero])
     }
 
+    func testMapPlanHasNoSliversAndAccountsForEverything() {
+        file("u/me/big", mb: 9); file("u/me/mid/x", mb: 4); file("u/me/low", mb: 1.1); file("u/me/tiny", mb: 0.01)
+        let t = tree("u"), me = t.node(at: home + "/u/me")!
+        let area = CGRect(x: 0, y: 0, width: 300, height: 200)
+        let plan = TileMap.plan(me, in: area, smallest: 6000)
+        XCTAssertEqual(plan.tiles.map(\.node.name), ["big", "mid"])
+        XCTAssertEqual(plan.restCount, 2)
+        XCTAssertEqual(plan.tiles.reduce(0) { $0 + $1.node.bytes } + plan.restBytes, me.bytes)
+        XCTAssertNil(plan.rest)
+        for r in plan.tiles.map(\.frame) { XCTAssertGreaterThan(min(r.width, r.height), 30) }
+        XCTAssertNotNil(TileMap.plan(me, in: area, smallest: 4000).tiles.first { $0.node.name == "low" })
+        // Nothing big enough: one tile for the lot.
+        let lump = TileMap.plan(me, in: area, smallest: 1_000_000)
+        XCTAssertTrue(lump.tiles.isEmpty); XCTAssertEqual(Double(lump.rest?.width ?? 0), 300, accuracy: 0.001)
+        XCTAssertTrue(TileMap.plan(me, in: .zero).tiles.isEmpty)
+    }
+
+    func testShortcutsThroughNearlySingleFolders() {
+        file("u/me/a/deep/x", mb: 6); file("u/me/b", mb: 3)
+        let t = tree("u")
+        XCTAssertEqual(t.root.firstBranch.name, "me")
+        XCTAssertEqual(t.root.hotspot?.name, "deep")
+        XCTAssertNil(t.node(at: home + "/u/me/a")?.hotspot)
+        let deep = t.node(at: home + "/u/me/a/deep")!
+        XCTAssertTrue(deep.isInside(t.root)); XCTAssertFalse(t.root.isInside(deep))
+    }
+
     func testBarKeepsSmallPartsVisible() {
         let w = BarLayout.widths([17.7, 5.9, 9.7, 0.7, 2.8, 9.2, 72.7], total: 700, minimum: 14)
         XCTAssertEqual(w.reduce(0, +), 700, accuracy: 0.001)

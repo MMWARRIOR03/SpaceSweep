@@ -259,6 +259,70 @@ public enum TileMap {
     }
 }
 
+/// Where each thing in a folder goes on the map.
+public struct TilePlan {
+    public struct Tile: Identifiable {
+        public let node: FolderNode
+        public let frame: CGRect
+        /// Position in the folder's list, so the list and the map can share colours.
+        public let index: Int
+        public var id: ObjectIdentifier { node.id }
+    }
+    public var tiles: [Tile] = []
+    /// Space for everything without a tile of its own, if there is enough of it to be worth drawing.
+    public var rest: CGRect?
+    public var restBytes: Int64 = 0
+    /// How many listed things ended up in `rest`.
+    public var restCount = 0
+
+    public init() {}
+}
+
+extension TileMap {
+    /// Gives a tile to everything that would be big enough to see. The remainder is drawn as one tile, or left out
+    /// if it would only be a sliver.
+    public static func plan(_ node: FolderNode, in rect: CGRect, smallest: Double = 900, limit: Int = 24) -> TilePlan {
+        var plan = TilePlan()
+        guard node.bytes > 0, rect.width > 1, rect.height > 1 else { return plan }
+        let perByte = Double(rect.width * rect.height) / Double(node.bytes)
+        let shown = node.children.prefix(limit).prefix { Double($0.bytes) * perByte >= smallest }
+        let covered: Int64 = shown.reduce(0) { $0 + $1.bytes }
+        plan.restBytes = max(0, node.bytes - covered)
+        plan.restCount = node.children.count - shown.count + node.smallCount
+        var values = shown.map { Double($0.bytes) }
+        let drawRest = shown.isEmpty || Double(plan.restBytes) * perByte >= smallest
+        if drawRest { values.append(Double(plan.restBytes)) }
+        let frames = layout(values, in: rect)
+        plan.tiles = shown.enumerated().map { TilePlan.Tile(node: $1, frame: frames[$0], index: $0) }
+        if drawRest { plan.rest = frames.last }
+        return plan
+    }
+}
+
+extension FolderNode {
+    /// Skips folders that hold almost nothing but one other folder, such as Users with a single account in it.
+    public var firstBranch: FolderNode {
+        var node = self
+        while let only = node.children.first, only.isFolder, !only.children.isEmpty,
+              Double(only.bytes) >= Double(node.bytes) * 0.95 { node = only }
+        return node
+    }
+
+    /// Follows the biggest folder down for as long as it holds a large part of its parent.
+    public var hotspot: FolderNode? {
+        var node = self, depth = 0
+        while let big = node.children.first(where: { $0.isFolder }), !big.children.isEmpty,
+              Double(big.bytes) >= Double(node.bytes) * 0.35 { node = big; depth += 1 }
+        return depth >= 2 ? node : nil
+    }
+
+    public func isInside(_ other: FolderNode) -> Bool {
+        var next: FolderNode? = self
+        while let n = next { if n === other { return true }; next = n.parent }
+        return false
+    }
+}
+
 /// Splits a bar between values, giving very small ones enough width to see and point at.
 public enum BarLayout {
     public static func widths(_ values: [Double], total width: Double, minimum: Double) -> [Double] {

@@ -22,6 +22,12 @@ enum Theme {
         }
     }
 
+    /// Colours for tiles and their list rows, by position.
+    static func tile(_ i: Int) -> Color {
+        let colors = [sky, mint, amber, coral, color(.packages), color(.logs), color(.machines)]
+        return colors[i % colors.count]
+    }
+
     static let background = LinearGradient(colors: [deep, ink], startPoint: .topLeading, endPoint: .bottomTrailing)
     static let accent = LinearGradient(colors: [mint, sky], startPoint: .topLeading, endPoint: .bottomTrailing)
 

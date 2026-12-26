@@ -1,4 +1,7 @@
 import Foundation
+#if canImport(CoreGraphics)
+import CoreGraphics
+#endif
 import Observation
 import SweepCore
 
@@ -36,6 +39,11 @@ final class MapModel {
     private(set) var skipped: [RemovalResult] = []
     /// Bumped after a removal, because the nodes themselves are not observed.
     private(set) var version = 0
+
+    /// Where the folder being shown grew from, as a fraction of the map, and which way we are moving.
+    private(set) var zoomPoint = CGPoint(x: 0.5, y: 0.5)
+    private(set) var zoomingIn = true
+    @ObservationIgnored private var entryPoints: [ObjectIdentifier: CGPoint] = [:]
 
     private var back: [FolderNode] = []
     private var forward: [FolderNode] = []
@@ -83,12 +91,15 @@ final class MapModel {
 
     private func reset() {
         back = []; forward = []; picked = [:]; small = nil; hovered = nil; report = nil; skipped = []; reasons = [:]
+        entryPoints = [:]; zoomPoint = CGPoint(x: 0.5, y: 0.5); zoomingIn = true
     }
 
     // MARK: Moving around
 
-    func open(_ node: FolderNode) {
+    /// `point` is where the folder was clicked on the map, so it can open out from there.
+    func open(_ node: FolderNode, from point: CGPoint? = nil) {
         guard node.isFolder, node !== current, !removing else { return }
+        if let point { entryPoints[ObjectIdentifier(node)] = point }
         if let current { back.append(current) }
         forward = []
         show(node)
@@ -107,6 +118,10 @@ final class MapModel {
     }
 
     private func show(_ node: FolderNode) {
+        // Going up closes back towards the folder we came out of.
+        zoomingIn = !(current?.isInside(node) ?? false)
+        let anchor = zoomingIn ? node : (current ?? node)
+        zoomPoint = entryPoints[ObjectIdentifier(anchor)] ?? CGPoint(x: 0.5, y: 0.5)
         current = node; small = nil; loadingSmall = false; hovered = nil; report = nil
         // Folders with only small things inside would otherwise look empty.
         if node.children.isEmpty && !node.blocked { showSmall() }

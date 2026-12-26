@@ -116,6 +116,27 @@ struct Burst: View {
     }
 }
 
+/// A thin bar that grows to its length when it appears.
+struct GrowBar: View {
+    var share: Double
+    var tint: Color
+    var delay: Double = 0
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var grown = false
+    var body: some View {
+        GeometryReader { g in
+            let length: CGFloat = max(3, g.size.width * CGFloat(min(1, max(0, share))))
+            Capsule().fill(Color.white.opacity(0.07))
+            Capsule()
+                .fill(LinearGradient(colors: [tint.opacity(0.65), tint], startPoint: .leading, endPoint: .trailing))
+                .frame(width: grown || reduceMotion ? length : 3)
+        }
+        .frame(height: 4)
+        .onAppear { withAnimation(.spring(response: 0.7, dampingFraction: 0.8).delay(delay)) { grown = true } }
+        .accessibilityHidden(true)
+    }
+}
+
 extension View {
     func arrive(_ delay: Double = 0, from: CGFloat = 0.94, rise: CGFloat = 16) -> some View {
         modifier(Arrive(delay: delay, from: from, rise: rise))
