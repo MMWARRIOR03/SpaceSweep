@@ -70,6 +70,7 @@ struct MapScanning: View {
             Dial(fraction: 0.22, spinning: true) {
                 VStack(spacing: 4) {
                     Text(formatBytes(map.liveBytes)).font(.system(size: 38, weight: .bold, design: .rounded)).monospacedDigit()
+                        .rolling(formatBytes(map.liveBytes))
                     Text("\(map.liveItems.formatted()) items").font(.system(size: 13)).monospacedDigit().foregroundStyle(Theme.muted)
                 }
             }
@@ -327,6 +328,7 @@ struct TileMapView: View {
             ZStack(alignment: .topLeading) {
                 ForEach(Array(shown.enumerated()), id: \.element.id) { i, child in
                     Tile(map: map, node: child, size: inner(frames[i]), tint: tint(i))
+                        .arrive(Double(min(i, 14)) * 0.022, from: 0.86, rise: 0)
                         .offset(x: frames[i].minX + 2, y: frames[i].minY + 2)
                 }
                 if let last = frames.last, rest > 0 {
@@ -352,10 +354,13 @@ struct Tile: View {
     let node: FolderNode
     let size: CGSize
     let tint: Color
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         let hovering = map.hovered === node, picked = map.isPicked(node)
         let labelled = size.width > 74 && size.height > 46
+        let glow: Double = hovering ? 0.45 : 0
+        let grow: CGFloat = hovering && !reduceMotion ? 1.012 : 1
         Button { if node.isFolder { map.open(node) } else { map.toggle(node) } } label: {
             ZStack(alignment: .topLeading) {
                 RoundedRectangle(cornerRadius: 10)
@@ -371,6 +376,10 @@ struct Tile: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .shadow(color: tint.opacity(glow), radius: 12)
+        .scaleEffect(grow)
+        .animation(Motion.snap, value: hovering)
+        .animation(Motion.snap, value: picked)
         .onHover { inside in
             if inside { map.hovered = node } else if map.hovered === node { map.hovered = nil }
         }

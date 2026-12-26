@@ -9,15 +9,25 @@
   Native SwiftUI · macOS 14 or later · No third-party code · No network access
 </p>
 
+<p align="center">
+  <img src="docs/home.png" width="760" alt="SpaceSweep home screen: a headline, a Scan this Mac button and a dial showing available space">
+</p>
+
 SpaceSweep finds caches, build output, old installers, large files and virtual machines, and shows how much space each really uses. It is built with developers in mind: it knows the difference between a Flutter `build` folder you can recreate and a `build` folder that holds your app icons.
 
 ## Features
 
 - **Smart Scan:** checks seven categories in one go and sorts everything by size.
 - **Disk Map:** scans your home folder or the whole disk once, then lets you move through every folder instantly. A list sits beside a map where bigger tiles use more space.
+- **Linked results:** point at the results bar to see what each colour is and light up its card, or the other way round.
 - **Clear labels:** every item says what it is and how to get it back.
 - **Review before removing:** you see the full list, get a warning about open apps that use those files, and choose Trash or permanent deletion.
+- **Lively, not distracting:** animations stop when Reduce Motion is on in System Settings.
 - **Real sizes:** measures space used on disk, so sparse files such as Docker's disk image and hard links are not overcounted.
+
+<p align="center">
+  <img src="docs/results.png" width="760" alt="Smart Scan results: a coloured bar split by category, totals for safe, check first and guided items, and a card for each category">
+</p>
 
 ## What it finds
 

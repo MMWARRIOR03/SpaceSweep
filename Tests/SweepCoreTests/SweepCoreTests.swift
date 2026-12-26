@@ -190,6 +190,15 @@ final class SweepCoreTests: XCTestCase {
         XCTAssertEqual(TileMap.layout([0, 0], in: area), [.zero, .zero]); XCTAssertEqual(TileMap.layout([1], in: .zero), [.zero])
     }
 
+    func testBarKeepsSmallPartsVisible() {
+        let w = BarLayout.widths([17.7, 5.9, 9.7, 0.7, 2.8, 9.2, 72.7], total: 700, minimum: 14)
+        XCTAssertEqual(w.reduce(0, +), 700, accuracy: 0.001)
+        XCTAssertTrue(w.allSatisfy { $0 >= 14 }); XCTAssertEqual(w[3], 14)
+        XCTAssertEqual(w[0] / w[6], 17.7 / 72.7, accuracy: 0.001)
+        XCTAssertEqual(BarLayout.widths([1, 100, 100], total: 30, minimum: 14), [10, 10, 10])
+        XCTAssertEqual(BarLayout.widths([5], total: 90, minimum: 14), [90]); XCTAssertEqual(BarLayout.widths([], total: 90, minimum: 14), [])
+    }
+
     func testOnlyOrdinaryFilesCanBePickedInTheMap() throws {
         let ok = ["Desktop/old.mov", "Documents/Projects/thing", "Library/Caches/com.x.y/data", "Developer/sdk"]
         let no = [".zshrc", ".config/x", "Desktop/app/.git", "Library/Containers/com.x/Data", "Library/Developer/Xcode", "Library/Arduino15",

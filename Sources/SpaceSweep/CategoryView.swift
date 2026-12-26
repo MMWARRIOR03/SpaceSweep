@@ -77,6 +77,7 @@ struct CategoryView: View {
         HStack {
             Text("\(formatBytes(model.selectedBytes)) selected across all categories")
                 .font(.system(size: 13)).monospacedDigit().foregroundStyle(Theme.muted)
+                .rolling(model.selectedBytes)
             Spacer()
             Button("Review and Clear…") { model.confirming = true }
                 .buttonStyle(PrimaryButton())
@@ -90,7 +91,9 @@ struct CategoryView: View {
 
 struct ItemRow: View {
     @Environment(AppModel.self) private var model
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let item: SweepItem
+    @State private var hovering = false
 
     var body: some View {
         HStack(spacing: 12) {
@@ -124,8 +127,12 @@ struct ItemRow: View {
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 9)
-        .background(Theme.panel, in: RoundedRectangle(cornerRadius: 10))
+        .background(hovering ? Theme.color(item.category).opacity(0.14) : Theme.panel, in: RoundedRectangle(cornerRadius: 10))
+        .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(Theme.color(item.category).opacity(hovering ? 0.4 : 0), lineWidth: 1))
         .contentShape(Rectangle())
+        .offset(x: hovering && !reduceMotion ? 3 : 0, y: 0)
+        .animation(Motion.snap, value: hovering)
+        .onHover { hovering = $0 }
         .onTapGesture { model.toggle(item) }
     }
 

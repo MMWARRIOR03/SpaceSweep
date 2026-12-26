@@ -40,29 +40,63 @@ enum Theme {
 
 struct PrimaryButton: ButtonStyle {
     var tint: LinearGradient = Theme.accent
-    @Environment(\.isEnabled) private var enabled
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .font(.system(size: 14, weight: .semibold))
-            .foregroundStyle(Theme.ink)
-            .padding(.horizontal, 22)
-            .padding(.vertical, 11)
-            .background(tint, in: Capsule())
-            .opacity(enabled ? (configuration.isPressed ? 0.8 : 1) : 0.35)
-            .shadow(color: Theme.mint.opacity(enabled ? 0.25 : 0), radius: 14, y: 4)
-            .contentShape(Capsule())
+    func makeBody(configuration: Configuration) -> some View { Face(configuration: configuration, tint: tint) }
+
+    struct Face: View {
+        let configuration: ButtonStyleConfiguration
+        let tint: LinearGradient
+        @Environment(\.isEnabled) private var enabled
+        @Environment(\.accessibilityReduceMotion) private var reduceMotion
+        @State private var hovering = false
+
+        var body: some View {
+            let lifted = hovering && enabled
+            let grow: CGFloat = reduceMotion ? 1 : (configuration.isPressed ? 0.95 : (lifted ? 1.05 : 1))
+            let glow: Double = enabled ? (lifted ? 0.45 : 0.25) : 0
+            let blur: CGFloat = lifted ? 20 : 14
+            let shine: Double = lifted ? 0.16 : 0
+            configuration.label
+                .font(.system(size: 14, weight: .semibold))
+                .foregroundStyle(Theme.ink)
+                .padding(.horizontal, 22)
+                .padding(.vertical, 11)
+                .background(tint, in: Capsule())
+                .overlay(Capsule().fill(Color.white.opacity(shine)))
+                .opacity(enabled ? 1 : 0.35)
+                .shadow(color: Theme.mint.opacity(glow), radius: blur, y: 4)
+                .scaleEffect(grow)
+                .animation(Motion.snap, value: hovering)
+                .animation(Motion.snap, value: configuration.isPressed)
+                .contentShape(Capsule())
+                .onHover { hovering = $0 }
+        }
     }
 }
 
 struct QuietButton: ButtonStyle {
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .font(.system(size: 13, weight: .medium))
-            .foregroundStyle(Theme.text)
-            .padding(.horizontal, 14)
-            .padding(.vertical, 8)
-            .background(Color.white.opacity(configuration.isPressed ? 0.18 : 0.09), in: Capsule())
-            .contentShape(Capsule())
+    func makeBody(configuration: Configuration) -> some View { Face(configuration: configuration) }
+
+    struct Face: View {
+        let configuration: ButtonStyleConfiguration
+        @Environment(\.isEnabled) private var enabled
+        @Environment(\.accessibilityReduceMotion) private var reduceMotion
+        @State private var hovering = false
+
+        var body: some View {
+            let lifted = hovering && enabled
+            let grow: CGFloat = reduceMotion ? 1 : (configuration.isPressed ? 0.94 : (lifted ? 1.05 : 1))
+            configuration.label
+                .font(.system(size: 13, weight: .medium))
+                .foregroundStyle(Theme.text)
+                .padding(.horizontal, 14)
+                .padding(.vertical, 8)
+                .background(Color.white.opacity(lifted ? 0.18 : 0.09), in: Capsule())
+                .scaleEffect(grow)
+                .animation(Motion.snap, value: hovering)
+                .animation(Motion.snap, value: configuration.isPressed)
+                .contentShape(Capsule())
+                .onHover { hovering = $0 }
+        }
     }
 }
 
@@ -98,8 +132,11 @@ struct Backdrop: View {
 struct CategoryBadge: View {
     let category: SweepCategory
     var size: CGFloat = 34
+    /// The icon bounces each time this changes.
+    var bounces = 0
     var body: some View {
         Image(systemName: category.symbol)
+            .symbolEffect(.bounce, value: bounces)
             .font(.system(size: size * 0.45, weight: .semibold))
             .foregroundStyle(Theme.color(category))
             .frame(width: size, height: size)

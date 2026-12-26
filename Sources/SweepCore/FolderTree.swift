@@ -258,3 +258,22 @@ public enum TileMap {
         return result
     }
 }
+
+/// Splits a bar between values, giving very small ones enough width to see and point at.
+public enum BarLayout {
+    public static func widths(_ values: [Double], total width: Double, minimum: Double) -> [Double] {
+        guard !values.isEmpty, width > 0 else { return values.map { _ in 0 } }
+        // Not enough room for the minimum: share the bar equally.
+        guard minimum * Double(values.count) < width else { return values.map { _ in width / Double(values.count) } }
+        var small = Set<Int>()
+        while true {
+            let room = width - minimum * Double(small.count)
+            let sum = values.indices.reduce(0.0) { small.contains($1) ? $0 : $0 + max(0, values[$1]) }
+            let share: (Int) -> Double = { sum > 0 ? max(0, values[$0]) / sum * room : 0 }
+            let more = values.indices.filter { !small.contains($0) && share($0) < minimum }
+            if more.isEmpty { return values.indices.map { small.contains($0) ? minimum : share($0) } }
+            if small.count + more.count == values.count { return values.map { _ in width / Double(values.count) } }
+            small.formUnion(more)
+        }
+    }
+}
