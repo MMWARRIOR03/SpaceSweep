@@ -65,6 +65,25 @@ public enum Disk {
         return names
     }
 
+    /// Visits everything directly inside a folder. Returns false if macOS won't open it.
+    static func eachEntry(_ path: String, _ visit: (String, FileInfo) -> Void) -> Bool {
+        guard let dir = opendir(path) else { return false }
+        defer { closedir(dir) }
+        let fd = dirfd(dir)
+        while let entry = readdir(dir) {
+            var s = stat()
+            let name: String? = withUnsafePointer(to: &entry.pointee.d_name) {
+                let c = UnsafeRawPointer($0).assumingMemoryBound(to: CChar.self)
+                // Relative to the open folder, which is much faster than looking up the full path each time.
+                guard fstatat(fd, c, &s, AT_SYMLINK_NOFOLLOW) == 0 else { return nil }
+                return String(cString: c)
+            }
+            guard let name, name != ".", name != ".." else { continue }
+            visit(name, convert(s))
+        }
+        return true
+    }
+
     /// Total space used by a file or folder. Never follows links or crosses to another disk.
     public static func measure(_ path: String, progress: ScanProgress? = nil) -> SizeResult {
         var result = SizeResult()
@@ -77,14 +96,13 @@ public enum Disk {
         while let folder = stack.popLast() {
             if progress?.isCancelled == true { return result }
             progress?.visit(folder)
-            guard let names = list(folder) else { result.denied += 1; continue }
-            for name in names {
-                let child = folder + "/" + name
-                guard let i = info(child), i.device == root.device else { continue }
-                if i.kind != .directory && i.links > 1 && !seenLinks.insert(i.inode).inserted { continue }
+            let opened = eachEntry(folder) { name, i in
+                guard i.device == root.device else { return }
+                if i.kind != .directory && i.links > 1 && !seenLinks.insert(i.inode).inserted { return }
                 result.bytes += i.bytes
-                if i.kind == .directory && !i.cloudOnly { stack.append(child) }
+                if i.kind == .directory && !i.cloudOnly { stack.append(folder + "/" + name) }
             }
+            if !opened { result.denied += 1 }
         }
         return result
     }

@@ -61,6 +61,8 @@ public enum Rule: Sendable, Equatable {
     case obsoleteExtension
     case installer
     case largeFile
+    /// Picked by hand in the disk map.
+    case chosen
     case guided
 }
 
@@ -92,12 +94,14 @@ public final class ScanProgress: @unchecked Sendable {
     private let lock = NSLock()
     private var _path = ""
     private var _bytes: Int64 = 0
+    private var _items = 0
     private var _cancelled = false
     public init() {}
     public var currentPath: String { lock.lock(); defer { lock.unlock() }; return _path }
     public var bytes: Int64 { lock.lock(); defer { lock.unlock() }; return _bytes }
+    public var items: Int { lock.lock(); defer { lock.unlock() }; return _items }
     public var isCancelled: Bool { lock.lock(); defer { lock.unlock() }; return _cancelled }
     public func cancel() { lock.lock(); _cancelled = true; lock.unlock() }
     func visit(_ path: String) { lock.lock(); _path = path; lock.unlock() }
-    func add(_ n: Int64) { lock.lock(); _bytes += n; lock.unlock() }
+    func add(_ n: Int64, items: Int = 0) { lock.lock(); _bytes += n; _items += items; lock.unlock() }
 }

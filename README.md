@@ -9,16 +9,12 @@
   Native SwiftUI · macOS 14 or later · No third-party code · No network access
 </p>
 
-<p align="center">
-  <img src="docs/home.png" width="760" alt="SpaceSweep home screen: a dial showing free space and a Scan this Mac button">
-</p>
-
 SpaceSweep finds caches, build output, old installers, large files and virtual machines, and shows how much space each really uses. It is built with developers in mind: it knows the difference between a Flutter `build` folder you can recreate and a `build` folder that holds your app icons.
 
 ## Features
 
 - **Smart Scan:** checks seven categories in one go and sorts everything by size.
-- **Folder Explorer:** click through your home folder to see what each folder really uses. View only.
+- **Disk Map:** scans your home folder or the whole disk once, then lets you move through every folder instantly. A list sits beside a map where bigger tiles use more space.
 - **Clear labels:** every item says what it is and how to get it back.
 - **Review before removing:** you see the full list, get a warning about open apps that use those files, and choose Trash or permanent deletion.
 - **Real sizes:** measures space used on disk, so sparse files such as Docker's disk image and hard links are not overcounted.
@@ -68,7 +64,9 @@ Deleting files deserves care. Just before removing anything, SpaceSweep checks i
 
 Build folders are recognised by the project file next to them (`pubspec.yaml`, `package.json`, `Cargo.toml` and so on), never by name alone. If one contains a finished app (`.ipa`, `.aab`, release `.apk`, `.xcarchive`, `.dmg` or `.pkg`), it is never selected for you.
 
-Move to Trash is the default, so you can undo it. Permanent deletion can't be undone. The software comes with no warranty, so keep backups of anything important.
+In the Disk Map you can pick your own files and folders, and these always go to the Trash. App data, settings, hidden files, photo and music libraries, virtual machines and anything outside your home folder show a lock instead.
+
+For Smart Scan, Move to Trash is the default, so you can undo it. Permanent deletion can't be undone. The software comes with no warranty, so keep backups of anything important.
 
 ## Tests
 
@@ -84,7 +82,8 @@ The tests need the full Xcode app. They run in a temporary folder and never touc
 Sources/SweepCore      Scanning, safety checks and removal. No interface code.
   Scanner.swift          Finds and measures items in each category
   Rules.swift            Decides what counts as build output, a cache or an old extension
-  Cleaner.swift          Safety checks, removal and the folder explorer
+  Cleaner.swift          Safety checks and removal
+  FolderTree.swift       One-pass disk scan and tile layout for the Disk Map
   Disk.swift             Measures real disk usage and free space
 Sources/SpaceSweep     The SwiftUI app
 Tests/SweepCoreTests   Tests for SweepCore
@@ -97,6 +96,7 @@ To support another kind of project, add a case to `projectArtifact` in `Rules.sw
 ## Limits
 
 - It doesn't find leftovers from uninstalled apps, clean macOS system files or scan for malware.
-- It doesn't look for large files in Movies, Music or Pictures. Folder Explorer still shows their sizes.
-- Entries smaller than 1 MB are left out.
+- It doesn't look for large files in Movies, Music or Pictures. The Disk Map still shows their sizes.
+- Smart Scan leaves out entries smaller than 1 MB. The Disk Map adds them up and lists them when you ask.
+- The Disk Map keeps its results until you quit or scan again. It doesn't notice changes made in other apps.
 - There is no ready-made download yet. You build it yourself.

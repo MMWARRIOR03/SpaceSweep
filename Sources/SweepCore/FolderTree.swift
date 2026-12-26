@@ -1,0 +1,260 @@
+import Foundation
+#if canImport(CoreGraphics)
+import CoreGraphics
+#endif
+
+/// A file or folder in a finished scan.
+public final class FolderNode: Identifiable, @unchecked Sendable {
+    public let name: String
+    public let isFolder: Bool
+    public let modified: Date
+    /// Space used, including everything inside.
+    public internal(set) var bytes: Int64
+    /// Files and folders inside, at every level.
+    public internal(set) var items = 0
+    /// Folders inside, at every level, that macOS would not open.
+    public internal(set) var denied = 0
+    /// This folder itself could not be opened.
+    public internal(set) var blocked = false
+    /// Larger things directly inside, biggest first.
+    public internal(set) var children: [FolderNode] = []
+    /// Things directly inside that are too small to keep one by one.
+    public internal(set) var smallCount = 0
+    public internal(set) var smallBytes: Int64 = 0
+    public internal(set) weak var parent: FolderNode?
+
+    init(name: String, isFolder: Bool, bytes: Int64, modified: Date, parent: FolderNode?) {
+        self.name = name; self.isFolder = isFolder; self.bytes = bytes; self.modified = modified; self.parent = parent
+    }
+
+    /// From the top of the scan down to this node.
+    public var trail: [FolderNode] {
+        var result = [self], next = parent
+        while let n = next { result.append(n); next = n.parent }
+        return result.reversed()
+    }
+}
+
+/// The result of scanning a folder once. Browsing it reads from memory, not from disk.
+public final class FolderTree: @unchecked Sendable {
+    public let root: FolderNode
+    public let rootPath: String
+    public let scannedAt = Date()
+    let threshold: Int64
+
+    private init(root: FolderNode, rootPath: String, threshold: Int64) {
+        self.root = root; self.rootPath = rootPath; self.threshold = threshold
+    }
+
+    /// Where macOS keeps everything that isn't part of its own sealed system.
+    public static let wholeDisk = "/System/Volumes/Data"
+
+    /// The everyday path of a node: /Users/me rather than /System/Volumes/Data/Users/me.
+    public func path(of node: FolderNode) -> String {
+        let parts = node.trail.dropFirst().map(\.name)
+        guard rootPath == Self.wholeDisk else { return ([rootPath] + parts).joined(separator: "/") }
+        guard let first = parts.first else { return "/" }
+        let everyday = ["Users", "Applications", "Library", "opt", "private", "cores"].contains(first)
+            || (first == "usr" && parts.count > 1 && parts[1] == "local")
+        return (everyday ? "" : rootPath) + "/" + parts.joined(separator: "/")
+    }
+
+    /// The node at an everyday path, if the scan kept it.
+    public func node(at path: String) -> FolderNode? {
+        let base = rootPath == Self.wholeDisk && !path.hasPrefix(rootPath + "/") ? "" : rootPath
+        guard path.hasPrefix(base + "/") else { return path == rootPath ? root : nil }
+        var node = root
+        for part in path.dropFirst(base.count + 1).split(separator: "/") {
+            guard let next = node.children.first(where: { $0.name == part }) else { return nil }
+            node = next
+        }
+        return node
+    }
+
+    /// Lists the small things in a folder. Read from disk, but quick because each one is small.
+    public func smallItems(in node: FolderNode) -> [FolderNode] { smallItemsReader(for: node)() }
+
+    /// The same work as a closure that is safe to run on another thread: it copies what it needs from the tree first.
+    public func smallItemsReader(for node: FolderNode) -> @Sendable () -> [FolderNode] {
+        let folder = path(of: node), kept = Set(node.children.map(\.name))
+        return { Self.readSmallItems(folder: folder, kept: kept, parent: node) }
+    }
+
+    private static func readSmallItems(folder: String, kept: Set<String>, parent node: FolderNode) -> [FolderNode] {
+        var found: [(String, FileInfo)] = []
+        _ = Disk.eachEntry(folder) { name, info in if !kept.contains(name) { found.append((name, info)) } }
+        let sizes = Disk.measureAll(found.map { folder + "/" + $0.0 })
+        return zip(found, sizes).map { entry, size in
+            let n = FolderNode(name: entry.0, isFolder: entry.1.kind == .directory, bytes: size.bytes, modified: entry.1.modified, parent: node)
+            n.denied = size.denied
+            n.blocked = size.denied > 0 && n.isFolder && Disk.list(folder + "/" + entry.0) == nil
+            return n
+        }.sorted { ($0.bytes, $1.name) > ($1.bytes, $0.name) }
+    }
+
+    /// Takes something out of the tree after it was removed from disk, so nothing needs scanning again.
+    public func remove(_ node: FolderNode) {
+        guard let parent = node.parent else { return }
+        if let i = parent.children.firstIndex(where: { $0 === node }) {
+            parent.children.remove(at: i)
+        } else if parent.smallCount > 0 {
+            parent.smallCount -= 1
+            parent.smallBytes = max(0, parent.smallBytes - node.bytes)
+        }
+        var next: FolderNode? = parent
+        while let n = next {
+            n.bytes = max(0, n.bytes - node.bytes)
+            n.items = max(0, n.items - node.items - 1)
+            n.denied = max(0, n.denied - node.denied)
+            n.parent?.children.sort { ($0.bytes, $1.name) > ($1.bytes, $0.name) }
+            next = n.parent
+        }
+        node.parent = nil
+    }
+
+    // MARK: Scanning
+
+    /// Reads every folder once, using several threads. Returns nil if cancelled or if the folder can't be opened.
+    /// Anything smaller than `keep` is added up per folder instead of being kept separately, which keeps memory use low.
+    public static func scan(_ path: String, keep: Int64 = 1_000_000, progress: ScanProgress = ScanProgress()) -> FolderTree? {
+        guard let info = Disk.info(path), info.kind == .directory, Disk.list(path) != nil else { return nil }
+        let name = path == wholeDisk ? "Macintosh HD" : (path as NSString).lastPathComponent
+        let root = FolderNode(name: name, isFolder: true, bytes: info.bytes, modified: info.modified, parent: nil)
+        let crew = Crew(root: Job(node: root, path: path, parent: nil), device: info.device, keep: keep, progress: progress)
+        let threads = min(8, max(2, ProcessInfo.processInfo.activeProcessorCount))
+        DispatchQueue.concurrentPerform(iterations: threads) { _ in crew.work() }
+        return progress.isCancelled ? nil : FolderTree(root: root, rootPath: path, threshold: keep)
+    }
+
+    private final class Job {
+        let node: FolderNode, path: String, parent: Job?
+        var waitingFor = 0
+        init(node: FolderNode, path: String, parent: Job?) { self.node = node; self.path = path; self.parent = parent }
+    }
+
+    private final class Crew: @unchecked Sendable {
+        private let gate = NSCondition(), linkLock = NSLock()
+        private var queue: [Job], busy = 0, links = Set<UInt64>()
+        private let device: UInt64, keep: Int64, progress: ScanProgress
+
+        init(root: Job, device: UInt64, keep: Int64, progress: ScanProgress) {
+            queue = [root]; self.device = device; self.keep = keep; self.progress = progress
+        }
+
+        func work() {
+            while true {
+                gate.lock()
+                while queue.isEmpty && busy > 0 && !progress.isCancelled { gate.wait() }
+                guard !progress.isCancelled, let job = queue.popLast() else {
+                    gate.broadcast(); gate.unlock(); return
+                }
+                busy += 1
+                gate.unlock()
+
+                let folders = read(job)
+
+                gate.lock()
+                busy -= 1
+                job.waitingFor = folders.count
+                if folders.isEmpty { finish(job) } else { queue += folders }
+                gate.broadcast()
+                gate.unlock()
+            }
+        }
+
+        /// Reads one folder. Only this thread touches the node until the folder is handed back.
+        private func read(_ job: Job) -> [Job] {
+            progress.visit(job.path)
+            let node = job.node
+            var folders: [Job] = [], added = node.bytes, count = 0
+            let opened = Disk.eachEntry(job.path) { name, i in
+                guard i.device == device else { return }
+                if i.kind == .directory && !i.cloudOnly {
+                    let child = FolderNode(name: name, isFolder: true, bytes: i.bytes, modified: i.modified, parent: node)
+                    folders.append(Job(node: child, path: job.path + "/" + name, parent: job))
+                    return
+                }
+                var bytes = i.bytes
+                if i.links > 1 && i.kind != .directory {
+                    linkLock.lock()
+                    if !links.insert(i.inode).inserted { bytes = 0 }
+                    linkLock.unlock()
+                }
+                count += 1; added += bytes
+                node.bytes += bytes; node.items += 1
+                if bytes >= keep {
+                    node.children.append(FolderNode(name: name, isFolder: false, bytes: bytes, modified: i.modified, parent: node))
+                } else {
+                    node.smallCount += 1; node.smallBytes += bytes
+                }
+            }
+            if !opened { node.blocked = true; node.denied = 1 }
+            progress.add(added, items: count + 1)
+            return folders
+        }
+
+        /// Adds a completed folder to its parent, and so on upwards. Called with the gate locked.
+        private func finish(_ job: Job) {
+            var current = job
+            while true {
+                let node = current.node
+                node.children.sort { ($0.bytes, $1.name) > ($1.bytes, $0.name) }
+                guard let up = current.parent else { return }
+                let parent = up.node
+                parent.bytes += node.bytes
+                parent.items += node.items + 1
+                parent.denied += node.denied
+                if node.bytes >= keep {
+                    parent.children.append(node)
+                } else {
+                    parent.smallCount += 1; parent.smallBytes += node.bytes
+                }
+                up.waitingFor -= 1
+                if up.waitingFor > 0 { return }
+                current = up
+            }
+        }
+    }
+}
+
+/// Lays out rectangles whose areas match their values, keeping them as square as possible.
+public enum TileMap {
+    public static func layout(_ values: [Double], in rect: CGRect) -> [CGRect] {
+        let total = values.reduce(0, +)
+        guard total > 0, rect.width > 0, rect.height > 0 else { return values.map { _ in .zero } }
+        let scale = Double(rect.width * rect.height) / total
+        // Largest first gives the best shapes. Results go back in the caller's order.
+        let order = values.indices.sorted { values[$0] > values[$1] }
+        var result = [CGRect](repeating: .zero, count: values.count)
+        var free = rect, i = 0
+        while i < order.count, values[order[i]] > 0 {
+            let side = Double(min(free.width, free.height))
+            guard side > 0 else { break }
+            var row: [Double] = [], sum = 0.0, worst = Double.infinity, j = i
+            while j < order.count {
+                let area = values[order[j]] * scale
+                guard area > 0 else { break }
+                let newSum = sum + area, big = row.first ?? area
+                let w = max(side * side * big / (newSum * newSum), newSum * newSum / (side * side * area))
+                if w > worst { break }
+                row.append(area); sum = newSum; worst = w; j += 1
+            }
+            let depth = CGFloat(sum / side)
+            var offset: CGFloat = 0
+            for (k, area) in row.enumerated() {
+                let length = CGFloat(area / sum * side)
+                result[order[i + k]] = free.width >= free.height
+                    ? CGRect(x: free.minX, y: free.minY + offset, width: depth, height: length)
+                    : CGRect(x: free.minX + offset, y: free.minY, width: length, height: depth)
+                offset += length
+            }
+            if free.width >= free.height {
+                free = CGRect(x: free.minX + depth, y: free.minY, width: max(0, free.width - depth), height: free.height)
+            } else {
+                free = CGRect(x: free.minX, y: free.minY + depth, width: free.width, height: max(0, free.height - depth))
+            }
+            i = j
+        }
+        return result
+    }
+}

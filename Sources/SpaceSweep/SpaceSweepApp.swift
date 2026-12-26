@@ -8,16 +8,22 @@ struct SpaceSweepApp: App {
         Window("SpaceSweep", id: "main") {
             RootView()
                 .environment(model)
-                .frame(minWidth: 960, minHeight: 660)
+                .frame(minWidth: 1020, minHeight: 680)
                 .preferredColorScheme(.dark)
         }
         .windowStyle(.hiddenTitleBar)
-        .defaultSize(width: 1080, height: 740)
+        .defaultSize(width: 1200, height: 780)
         .commands {
             CommandMenu("Scan") {
                 Button("Scan Now") { model.startScan() }
                     .keyboardShortcut("r")
                     .disabled(model.phase == .scanning || model.cleaning)
+                Button("Back in Disk Map") { model.map.goBack() }
+                    .keyboardShortcut("[")
+                    .disabled(model.pane != .map || !model.map.canGoBack)
+                Button("Forward in Disk Map") { model.map.goForward() }
+                    .keyboardShortcut("]")
+                    .disabled(model.pane != .map || !model.map.canGoForward)
             }
         }
     }
@@ -25,7 +31,6 @@ struct SpaceSweepApp: App {
 
 struct RootView: View {
     @Environment(AppModel.self) private var model
-    @State private var explorer = ExplorerModel()
 
     var body: some View {
         @Bindable var model = model
@@ -36,13 +41,13 @@ struct RootView: View {
                 switch model.pane {
                 case .home: HomeView()
                 case .category(let c): CategoryView(category: c).id(c)
-                case .explorer: ExplorerView(explorer: explorer)
+                case .map: MapView(map: model.map)
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .foregroundStyle(Theme.text)
-        .background(Theme.background)
+        .background { Backdrop(tint: Theme.wash(model.pane)) }
         .ignoresSafeArea()
         .sheet(isPresented: $model.confirming) { ConfirmSheet() }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
@@ -61,8 +66,9 @@ struct Sidebar: View {
                 .padding(.leading, 12)
                 .padding(.bottom, 14)
 
-            SidebarRow(title: "Smart Scan", symbol: "sparkles", tint: Theme.mint, detail: nil, pane: .home)
-            SidebarRow(title: "Folder Explorer", symbol: "chart.bar.xaxis", tint: Theme.sky, detail: nil, pane: .explorer)
+            SidebarRow(title: "Smart Scan", symbol: "sparkles", tint: Theme.mint, detail: nil, busy: model.phase == .scanning || model.cleaning, pane: .home)
+            SidebarRow(title: "Disk Map", symbol: "square.grid.3x3.square", tint: Theme.sky,
+                       detail: model.map.tree.map { formatBytes($0.root.bytes) }, busy: model.map.scanning, pane: .map)
 
             Text("What was found")
                 .font(.system(size: 11, weight: .semibold))
@@ -93,7 +99,9 @@ struct SidebarRow: View {
     let symbol: String
     let tint: Color
     let detail: String?
+    var busy = false
     let pane: Pane
+    @State private var hovering = false
 
     var body: some View {
         let active = model.pane == pane
@@ -102,16 +110,19 @@ struct SidebarRow: View {
                 Image(systemName: symbol).foregroundStyle(tint).frame(width: 20)
                 Text(title).font(.system(size: 13, weight: active ? .semibold : .regular))
                 Spacer()
-                if let detail {
+                if busy {
+                    ProgressView().controlSize(.small)
+                } else if let detail {
                     Text(detail).font(.system(size: 11)).monospacedDigit().foregroundStyle(Theme.muted)
                 }
             }
             .padding(.horizontal, 12)
             .padding(.vertical, 8)
-            .background(active ? Color.white.opacity(0.12) : Color.clear, in: RoundedRectangle(cornerRadius: 9))
+            .background(active ? tint.opacity(0.18) : Color.white.opacity(hovering ? 0.06 : 0), in: RoundedRectangle(cornerRadius: 10))
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .onHover { hovering = $0 }
         .accessibilityAddTraits(active ? .isSelected : [])
     }
 }

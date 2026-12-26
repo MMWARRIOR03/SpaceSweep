@@ -5,7 +5,7 @@ import SweepCore
 enum Pane: Hashable {
     case home
     case category(SweepCategory)
-    case explorer
+    case map
 }
 
 enum Phase: Equatable {
@@ -36,6 +36,8 @@ final class AppModel {
     private(set) var scanningNow: SweepCategory?
     private(set) var livePath = ""
     private(set) var liveBytes: Int64 = 0
+    /// What had been measured when the current category started, to show its own running total.
+    private(set) var bytesBefore: Int64 = 0
     private(set) var space = VolumeSpace.current()
     private(set) var fullDiskAccess = MacBridge.hasFullDiskAccess
 
@@ -45,7 +47,23 @@ final class AppModel {
     private(set) var cleaningTotal = 0
     var summary: CleanSummary?
 
+    let map = MapModel()
     private var progress: ScanProgress?
+
+    init() {
+        map.onRemoved = { [weak self] paths in
+            self?.forget(paths)
+            self?.refreshStatus()
+        }
+    }
+
+    /// Drops scan results that were removed from the disk map, or sat inside something that was.
+    private func forget(_ paths: [String]) {
+        for c in SweepCategory.allCases {
+            items[c]?.removeAll { item in paths.contains { item.path == $0 || item.path.hasPrefix($0 + "/") } }
+        }
+        selected.formIntersection(allItems.map(\.id))
+    }
 
     // MARK: Totals
 
@@ -70,7 +88,7 @@ final class AppModel {
         let progress = ScanProgress()
         self.progress = progress
         items = [:]; selected = []; summary = nil
-        livePath = ""; liveBytes = 0
+        livePath = ""; liveBytes = 0; bytesBefore = 0
         pane = .home
         phase = .scanning
         refreshStatus()
@@ -87,6 +105,7 @@ final class AppModel {
             let scanner = DiskScanner()
             for category in SweepCategory.allCases {
                 scanningNow = category
+                bytesBefore = progress.bytes
                 let found = await inBackground { scanner.scan(category, progress: progress) }
                 if progress.isCancelled { break }
                 items[category] = found
@@ -138,66 +157,10 @@ final class AppModel {
             let gone = Set(removed.map(\.id))
             for c in SweepCategory.allCases { items[c]?.removeAll { gone.contains($0.id) } }
             selected.subtract(gone)
+            map.forget(removed.map(\.path))
             summary = CleanSummary(mode: mode, removed: removed, skipped: results.filter { $0.problem != nil })
             cleaning = false
             refreshStatus()
         }
-    }
-}
-
-/// Browses real folder sizes, one level at a time.
-@MainActor
-@Observable
-final class ExplorerModel {
-    private(set) var folder = NSHomeDirectory()
-    private(set) var entries: [FolderEntry]?
-    private(set) var loading = false
-    private(set) var blocked = false
-    private(set) var liveBytes: Int64 = 0
-    private var cache: [String: [FolderEntry]] = [:]
-    private var progress: ScanProgress?
-
-    var total: Int64 { (entries ?? []).reduce(0) { $0 + $1.bytes } }
-    var deniedCount: Int { (entries ?? []).reduce(0) { $0 + $1.denied } }
-
-    /// Folders from home down to the current one.
-    var trail: [(name: String, path: String)] {
-        let home = NSHomeDirectory()
-        var result = [(name: "Home", path: home)], path = home
-        for part in folder.dropFirst(home.count).split(separator: "/") {
-            path += "/" + part
-            result.append((name: String(part), path: path))
-        }
-        return result
-    }
-
-    func open(_ path: String, fresh: Bool = false) {
-        progress?.cancel()
-        folder = path
-        blocked = false
-        if !fresh, let known = cache[path] { entries = known; loading = false; return }
-        let progress = ScanProgress()
-        self.progress = progress
-        entries = nil; loading = true; liveBytes = 0
-        Task {
-            while loading, self.progress === progress {
-                liveBytes = progress.bytes
-                try? await Task.sleep(nanoseconds: 150_000_000)
-            }
-        }
-        Task {
-            let found = await inBackground { Explorer.contents(of: path, progress: progress) }
-            guard self.progress === progress, !progress.isCancelled else { return }
-            loading = false
-            blocked = found == nil
-            entries = found
-            if let found { cache[path] = found }
-        }
-    }
-
-    func stop() {
-        progress?.cancel()
-        progress = nil
-        loading = false
     }
 }

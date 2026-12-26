@@ -1,4 +1,7 @@
 import XCTest
+#if canImport(CoreGraphics)
+import CoreGraphics
+#endif
 @testable import SweepCore
 
 final class SweepCoreTests: XCTestCase {
@@ -116,10 +119,88 @@ final class SweepCoreTests: XCTestCase {
         XCTAssertTrue(DiskScanner(home: home).scan(.caches, progress: p).isEmpty)
     }
 
-    func testExplorerSortsBySize() {
-        file("x/small", mb: 1); file("x/big/y", mb: 3)
-        XCTAssertEqual(Explorer.contents(of: home + "/x")?.map(\.name), ["big", "small"])
-        XCTAssertNil(Explorer.contents(of: home + "/missing"))
+    // MARK: Disk map
+
+    func tree(_ relative: String = "") -> FolderTree { FolderTree.scan(relative.isEmpty ? home : home + "/" + relative)! }
+
+    func testTreeMatchesDirectMeasuringAtEveryLevel() throws {
+        for i in 0..<30 { for j in 0..<6 { file("x/d\(i % 5)/e\(i)/f\(j)", mb: j == 0 ? 1.2 : 0.02) } }
+        try fm.linkItem(atPath: home + "/x/d0/e0/f0", toPath: home + "/x/d1/link")
+        try fm.createSymbolicLink(atPath: home + "/x/loop", withDestinationPath: home)
+        let t = tree()
+        XCTAssertEqual(t.root.bytes, Disk.measure(home).bytes)
+        XCTAssertEqual(t.root.items, 1 + 5 + 30 + 180 + 2)
+        XCTAssertEqual(t.node(at: home + "/x/d2/e7")?.bytes, Disk.measure(home + "/x/d2/e7").bytes)
+        func verify(_ n: FolderNode) {
+            guard n.isFolder else { return }
+            let own = Disk.info(t.path(of: n))!.bytes
+            XCTAssertEqual(n.bytes, own + n.smallBytes + n.children.reduce(0) { $0 + $1.bytes }, n.name)
+            XCTAssertEqual(n.children.map(\.bytes), n.children.map(\.bytes).sorted(by: >))
+            n.children.forEach(verify)
+        }
+        verify(t.root)
+    }
+
+    func testBrowsingReadsMemoryNotDisk() throws {
+        file("a/b/c/big", mb: 3)
+        let t = tree()
+        try fm.removeItem(atPath: home + "/a")
+        XCTAssertEqual(t.node(at: home + "/a/b/c")?.children.first?.name, "big")
+    }
+
+    func testSmallItemsAreAddedUpAndListedOnRequest() {
+        file("a/big", mb: 3); file("a/one", mb: 0.1); file("a/folder/two", mb: 0.2)
+        let t = tree("a")
+        XCTAssertEqual(t.root.children.map(\.name), ["big"]); XCTAssertEqual(t.root.smallCount, 2)
+        let small = t.smallItems(in: t.root)
+        XCTAssertEqual(small.map(\.name), ["folder", "one"])
+        XCTAssertEqual(small.reduce(0) { $0 + $1.bytes }, t.root.smallBytes)
+    }
+
+    func testRemovingUpdatesEveryLevel() throws {
+        file("a/b/big", mb: 3); file("a/b/other", mb: 2); file("a/c", mb: 4)
+        let t = tree()
+        XCTAssertEqual(t.node(at: home + "/a")?.children.map(\.name), ["b", "c"])
+        try fm.removeItem(atPath: home + "/a/b/big")
+        t.remove(t.node(at: home + "/a/b/big")!)
+        let fresh = tree()
+        XCTAssertEqual(t.root.bytes, fresh.root.bytes); XCTAssertEqual(t.root.items, fresh.root.items)
+        XCTAssertEqual(t.node(at: home + "/a")?.children.map(\.name), ["c", "b"])
+    }
+
+    func testTreeScanCancelsAndFailsCleanly() {
+        file("a/b", mb: 1)
+        let p = ScanProgress(); p.cancel()
+        XCTAssertNil(FolderTree.scan(home, progress: p)); XCTAssertNil(FolderTree.scan(home + "/missing"))
+    }
+
+    func testTilesFillTheSpaceWithoutOverlap() {
+        let area = CGRect(x: 10, y: 20, width: 640, height: 400)
+        for values in [[1.0], [220, 49.6, 34.3, 14, 7.5, 4.5, 3.3, 0.007], [3, 9, 1, 0, 5], Array(repeating: 2, count: 40)] {
+            let tiles = TileMap.layout(values, in: area)
+            let total = values.reduce(0, +)
+            for (v, r) in zip(values, tiles) {
+                XCTAssertEqual(Double(r.width * r.height), v / total * 640 * 400, accuracy: 0.5)
+                XCTAssertTrue(area.insetBy(dx: -0.01, dy: -0.01).contains(r) || v == 0)
+            }
+            for i in tiles.indices { for j in tiles.indices where j > i {
+                let o = tiles[i].intersection(tiles[j]); XCTAssertTrue(o.isNull || o.width * o.height < 0.01)
+            } }
+        }
+        XCTAssertEqual(TileMap.layout([0, 0], in: area), [.zero, .zero]); XCTAssertEqual(TileMap.layout([1], in: .zero), [.zero])
+    }
+
+    func testOnlyOrdinaryFilesCanBePickedInTheMap() throws {
+        let ok = ["Desktop/old.mov", "Documents/Projects/thing", "Library/Caches/com.x.y/data", "Developer/sdk"]
+        let no = [".zshrc", ".config/x", "Desktop/app/.git", "Library/Containers/com.x/Data", "Library/Developer/Xcode", "Library/Arduino15",
+                  "Library/Application Support/Code", "Library/Caches/com.apple.x/data", "Library/Caches", "Documents", "Virtual Machines.localized/W.vmwarevm",
+                  "Documents/W.vmwarevm/disk", "Pictures/Photos Library.photoslibrary", "Pictures/Photos Library.photoslibrary/originals",
+                  "Desktop/Tool.app/Contents"]
+        for p in ok + no { file(p + "/f") }
+        let safety = SafetyGuard(home: home)
+        for p in ok { XCTAssertNoThrow(try safety.check(item(p, .chosen, risk: .review)), p) }
+        for p in no { refused(item(p, .chosen, risk: .review)); XCTAssertTrue(fm.fileExists(atPath: home + "/" + p + "/f"), p) }
+        refused(SweepItem(path: "/Applications/Foo.app", name: "", note: "", category: .large, risk: .review, rule: .chosen))
     }
 
     func testByteFormatting() {

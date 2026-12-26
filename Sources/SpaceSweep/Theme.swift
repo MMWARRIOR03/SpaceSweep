@@ -13,6 +13,15 @@ enum Theme {
     static let panel = Color.white.opacity(0.06)
     static let line = Color.white.opacity(0.10)
 
+    /// The colour that washes the window in each section.
+    static func wash(_ pane: Pane) -> Color {
+        switch pane {
+        case .home: return mint
+        case .map: return sky
+        case .category(let c): return color(c)
+        }
+    }
+
     static let background = LinearGradient(colors: [deep, ink], startPoint: .topLeading, endPoint: .bottomTrailing)
     static let accent = LinearGradient(colors: [mint, sky], startPoint: .topLeading, endPoint: .bottomTrailing)
 
@@ -40,6 +49,7 @@ struct PrimaryButton: ButtonStyle {
             .padding(.vertical, 11)
             .background(tint, in: Capsule())
             .opacity(enabled ? (configuration.isPressed ? 0.8 : 1) : 0.35)
+            .shadow(color: Theme.mint.opacity(enabled ? 0.25 : 0), radius: 14, y: 4)
             .contentShape(Capsule())
     }
 }
@@ -59,13 +69,29 @@ struct QuietButton: ButtonStyle {
 struct Panel: ViewModifier {
     func body(content: Content) -> some View {
         content
-            .background(Theme.panel, in: RoundedRectangle(cornerRadius: 14))
-            .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(Theme.line, lineWidth: 1))
+            .background(
+                LinearGradient(colors: [Color.white.opacity(0.10), Color.white.opacity(0.035)], startPoint: .topLeading, endPoint: .bottomTrailing),
+                in: RoundedRectangle(cornerRadius: 16))
+            .overlay(RoundedRectangle(cornerRadius: 16).strokeBorder(Theme.line, lineWidth: 1))
     }
 }
 
 extension View {
     func panel() -> some View { modifier(Panel()) }
+}
+
+/// The window's backdrop: a dark base with two soft lights in the section's colour.
+struct Backdrop: View {
+    let tint: Color
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    var body: some View {
+        ZStack {
+            Theme.background
+            RadialGradient(colors: [tint.opacity(0.26), tint.opacity(0)], center: UnitPoint(x: 0.92, y: 0.05), startRadius: 0, endRadius: 640)
+            RadialGradient(colors: [tint.opacity(0.13), tint.opacity(0)], center: UnitPoint(x: 0.30, y: 1.05), startRadius: 0, endRadius: 520)
+        }
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.5), value: tint)
+    }
 }
 
 /// A category's icon on a tinted tile.

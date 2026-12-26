@@ -71,8 +71,38 @@ public struct SafetyGuard: Sendable {
             guard info.kind == .file, Rules.installerTypes.contains(ext) else { throw fail("Not an installer file") }
         case .largeFile:
             guard info.kind == .file else { throw fail("Not a file") }
+        case .chosen:
+            try checkChosen(relative, name: name, parent: parent)
         case .guided:
             throw fail("This item must be removed in its own app")
+        }
+    }
+
+    /// Bundles that belong to an app. Neither they nor anything inside them can be picked in the disk map.
+    static let ownedBundles: [String: String] = [
+        "photoslibrary": "Managed by Photos", "musiclibrary": "Managed by Music", "tvlibrary": "Managed by TV",
+        "imovielibrary": "Managed by iMovie", "vmwarevm": "Delete it in VMware Fusion", "utm": "Delete it in UTM",
+        "pvm": "Delete it in Parallels", "vbox": "Delete it in VirtualBox",
+    ]
+
+    /// Extra limits for things picked by hand: ordinary files only, never app data, settings or hidden files.
+    private func checkChosen(_ relative: String, name: String, parent: String) throws {
+        let parts = relative.split(separator: "/").map(String.init)
+        for part in parts {
+            if let why = Self.ownedBundles[(part as NSString).pathExtension.lowercased()] { throw SafetyError(reason: why) }
+            if part.hasPrefix(".") { throw SafetyError(reason: "Hidden files are kept: tools may rely on them") }
+        }
+        for part in parts.dropLast() where (part as NSString).pathExtension.lowercased() == "app" {
+            throw SafetyError(reason: "Part of an app")
+        }
+        let first = parts[0].lowercased()
+        if ["virtual machines.localized", "virtualbox vms", "parallels"].contains(first) {
+            throw SafetyError(reason: "Delete virtual machines in their own app")
+        }
+        if first == "library" {
+            let area = parts.count > 1 ? parts[1].lowercased() : ""
+            guard parts.count > 2, area == "caches" || area == "logs" else { throw SafetyError(reason: "App data: remove it in its own app") }
+            if Rules.isSystemOwned(parts[2]) { throw SafetyError(reason: "Belongs to macOS") }
         }
     }
 }
@@ -118,28 +148,5 @@ public struct Cleaner: Sendable {
             each?(result)
             return result
         }
-    }
-}
-
-/// One row in the folder explorer.
-public struct FolderEntry: Identifiable, Sendable, Equatable {
-    public var id: String { path }
-    public let path: String
-    public let name: String
-    public let isFolder: Bool
-    public let bytes: Int64
-    public let denied: Int
-}
-
-public enum Explorer {
-    /// Everything directly inside a folder with its real size, biggest first. nil if macOS blocks the folder.
-    public static func contents(of folder: String, progress: ScanProgress = ScanProgress()) -> [FolderEntry]? {
-        guard let names = Disk.list(folder) else { return nil }
-        let base = folder == "/" ? "" : folder
-        let sizes = Disk.measureAll(names.map { base + "/" + $0 }, progress: progress) { _, m in progress.add(m.bytes) }
-        return zip(names, sizes).map { name, m in
-            let path = base + "/" + name
-            return FolderEntry(path: path, name: name, isFolder: Disk.info(path)?.kind == .directory, bytes: m.bytes, denied: m.denied)
-        }.sorted { ($0.bytes, $1.name) > ($1.bytes, $0.name) }
     }
 }

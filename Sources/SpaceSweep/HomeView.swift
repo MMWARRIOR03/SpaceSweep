@@ -23,13 +23,23 @@ struct HomeView: View {
 struct Dial<Content: View>: View {
     var fraction: Double
     var spinning = false
+    var size: CGFloat = 264
     @ViewBuilder var content: Content
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var turn = false
 
     var body: some View {
         ZStack {
-            Circle().fill(Theme.mint.opacity(0.05))
+            // Scale marks around the dial, like a gauge.
+            ForEach(0..<60, id: \.self) { i in
+                let lit: Bool = !spinning && Double(i) / 60 <= fraction
+                Capsule()
+                    .fill(lit ? Theme.mint.opacity(0.8) : Color.white.opacity(0.16))
+                    .frame(width: 2, height: i % 5 == 0 ? 12 : 7)
+                    .offset(y: -size / 2 - 20)
+                    .rotationEffect(.degrees(Double(i) * 6))
+            }
+            Circle().fill(RadialGradient(colors: [Theme.mint.opacity(0.16), Theme.mint.opacity(0.02)], center: .center, startRadius: 0, endRadius: size / 2))
             Circle().stroke(Color.white.opacity(0.09), lineWidth: 16)
             Circle()
                 .trim(from: 0, to: max(0.004, min(1, fraction)))
@@ -37,7 +47,8 @@ struct Dial<Content: View>: View {
                 .rotationEffect(.degrees(turn ? 270 : -90))
             content
         }
-        .frame(width: 264, height: 264)
+        .frame(width: size, height: size)
+        .padding(34)
         .onAppear {
             guard spinning, !reduceMotion else { return }
             withAnimation(.linear(duration: 1.6).repeatForever(autoreverses: false)) { turn = true }
@@ -48,10 +59,32 @@ struct Dial<Content: View>: View {
 struct IdleView: View {
     @Environment(AppModel.self) private var model
     var body: some View {
-        VStack(spacing: 30) {
-            Dial(fraction: model.space.usedFraction) {
+        HStack(spacing: 40) {
+            VStack(alignment: .leading, spacing: 26) {
+                VStack(alignment: .leading, spacing: 10) {
+                    Text("Find out what’s\nfilling your Mac").font(.system(size: 40, weight: .bold, design: .rounded))
+                        .fixedSize(horizontal: false, vertical: true)
+                    Text("Scanning only looks. Nothing is removed until you choose it and confirm.")
+                        .font(.system(size: 15)).foregroundStyle(Theme.muted)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                VStack(alignment: .leading, spacing: 14) {
+                    point("square.stack.3d.up", Theme.mint, "Caches, logs and old downloads")
+                    point("hammer", Theme.sky, "Build files from your code projects")
+                    point("doc.richtext", Theme.coral, "Large files, installers and virtual machines")
+                }
+                HStack(spacing: 12) {
+                    Button("Scan this Mac") { model.startScan() }
+                        .buttonStyle(PrimaryButton())
+                        .keyboardShortcut(.defaultAction)
+                    Button("Open Disk Map") { model.pane = .map }.buttonStyle(QuietButton())
+                }
+            }
+            .frame(maxWidth: 400, alignment: .leading)
+
+            Dial(fraction: model.space.usedFraction, size: 280) {
                 VStack(spacing: 4) {
-                    Text(formatBytes(model.space.free)).font(.system(size: 40, weight: .bold, design: .rounded))
+                    Text(formatBytes(model.space.free)).font(.system(size: 42, weight: .bold, design: .rounded))
                     Text("available of \(formatBytes(model.space.total))").font(.system(size: 13)).foregroundStyle(Theme.muted)
                     if model.space.purgeable >= 100_000_000 {
                         Text("\(formatBytes(model.space.purgeable)) of it is cleared\nby macOS when needed")
@@ -60,51 +93,85 @@ struct IdleView: View {
                 }
             }
             .accessibilityElement(children: .combine)
-            VStack(spacing: 8) {
-                Text("Find out what’s filling your Mac").font(.system(size: 24, weight: .semibold))
-                Text("Scanning only looks. Nothing is removed until you choose it and confirm.")
-                    .font(.system(size: 14)).foregroundStyle(Theme.muted)
-            }
-            Button("Scan this Mac") { model.startScan() }
-                .buttonStyle(PrimaryButton())
-                .keyboardShortcut(.defaultAction)
         }
-        .padding(40)
+        .padding(36)
+    }
+
+    private func point(_ symbol: String, _ tint: Color, _ text: String) -> some View {
+        HStack(spacing: 12) {
+            Image(systemName: symbol).font(.system(size: 14, weight: .semibold)).foregroundStyle(tint).frame(width: 22)
+                .accessibilityHidden(true)
+            Text(text).font(.system(size: 14))
+        }
     }
 }
 
+/// One lane per category. Each fills in with its total as it finishes.
 struct ScanningView: View {
     @Environment(AppModel.self) private var model
+
     var body: some View {
-        VStack(spacing: 28) {
-            Dial(fraction: 0.22, spinning: true) {
-                VStack(spacing: 4) {
+        VStack(alignment: .leading, spacing: 22) {
+            HStack(alignment: .bottom) {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Checking \(model.scanningNow?.title ?? "your Mac")").font(.system(size: 15)).foregroundStyle(Theme.muted)
                     Text(formatBytes(model.liveBytes))
-                        .font(.system(size: 38, weight: .bold, design: .rounded)).monospacedDigit()
-                    Text("measured so far").font(.system(size: 13)).foregroundStyle(Theme.muted)
+                        .font(.system(size: 54, weight: .bold, design: .rounded)).monospacedDigit()
                 }
+                Spacer()
+                Button("Stop") { model.cancelScan() }.buttonStyle(QuietButton()).keyboardShortcut(.cancelAction)
             }
-            VStack(spacing: 6) {
-                Text("Checking \(model.scanningNow?.title ?? "your Mac")").font(.system(size: 20, weight: .semibold))
-                Text(shortPath(model.livePath))
-                    .font(.system(size: 12, design: .monospaced)).foregroundStyle(Theme.muted)
-                    .lineLimit(1).truncationMode(.middle).frame(width: 520, height: 16)
-                    .accessibilityHidden(true)
+            VStack(spacing: 10) {
+                ForEach(SweepCategory.allCases) { c in ScanLane(category: c) }
             }
-            HStack(spacing: 10) {
-                ForEach(SweepCategory.allCases) { c in
-                    Image(systemName: model.items[c] != nil ? "checkmark" : c.symbol)
-                        .font(.system(size: 13, weight: .semibold))
-                        .foregroundStyle(model.items[c] != nil || model.scanningNow == c ? Theme.color(c) : Color.white.opacity(0.35))
-                        .frame(width: 34, height: 34)
-                        .background(Theme.panel, in: Circle())
-                        .help(c.title)
-                        .accessibilityLabel("\(c.title): \(model.items[c] != nil ? "done" : "waiting")")
-                }
-            }
-            Button("Stop") { model.cancelScan() }.buttonStyle(QuietButton()).keyboardShortcut(.cancelAction)
+            Text(shortPath(model.livePath))
+                .font(.system(size: 12, design: .monospaced)).foregroundStyle(Theme.muted)
+                .lineLimit(1).truncationMode(.middle)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .frame(height: 16)
+                .accessibilityHidden(true)
         }
-        .padding(40)
+        .padding(36)
+        .frame(maxWidth: 860)
+    }
+}
+
+struct ScanLane: View {
+    @Environment(AppModel.self) private var model
+    let category: SweepCategory
+
+    var body: some View {
+        let done = model.items[category] != nil
+        let active = model.scanningNow == category
+        let bytes: Int64 = done ? model.total(category) : max(0, model.liveBytes - model.bytesBefore)
+        let totals: [Int64] = SweepCategory.allCases.map { model.total($0) }
+        let biggest: Int64 = max(bytes, totals.max() ?? 0, 1)
+        let share = CGFloat(Double(bytes) / Double(biggest))
+        HStack(spacing: 14) {
+            CategoryBadge(category: category, size: 36)
+            Text(category.title).font(.system(size: 14, weight: .semibold)).frame(width: 130, alignment: .leading)
+            GeometryReader { g in
+                Capsule().fill(Color.white.opacity(0.07))
+                if done || active {
+                    Capsule().fill(Theme.color(category).opacity(active ? 0.55 : 0.9))
+                        .frame(width: max(8, g.size.width * share))
+                }
+            }
+            .frame(height: 8)
+            ZStack(alignment: .trailing) {
+                if done || active {
+                    Text(formatBytes(bytes)).font(.system(size: 14, weight: .medium)).monospacedDigit()
+                } else {
+                    Text("Waiting").font(.system(size: 13)).foregroundStyle(Theme.muted)
+                }
+            }
+            .frame(width: 84, alignment: .trailing)
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 9)
+        .background(active ? Theme.color(category).opacity(0.12) : Color.white.opacity(0.03), in: RoundedRectangle(cornerRadius: 14))
+        .opacity(done || active ? 1 : 0.6)
+        .accessibilityElement(children: .combine)
     }
 }
 
@@ -129,6 +196,7 @@ struct ResultsView: View {
                         .buttonStyle(PrimaryButton())
                         .disabled(model.selected.isEmpty)
                 }
+                FoundBar()
                 HStack(spacing: 14) {
                     Stat(title: "Safe to clear", bytes: model.total(.safe), note: "Rebuilt or downloaded again", tint: Theme.mint)
                     Stat(title: "Check first", bytes: model.total(.review), note: "You decide, item by item", tint: Theme.amber)
@@ -141,6 +209,29 @@ struct ResultsView: View {
             .padding(32)
             .padding(.top, 16)
         }
+    }
+}
+
+/// Everything found, as one bar split by category.
+struct FoundBar: View {
+    @Environment(AppModel.self) private var model
+    var body: some View {
+        let shown = SweepCategory.allCases.filter { model.total($0) > 0 }
+        let found: Int64 = shown.reduce(0) { $0 + model.total($1) }
+        let all = Double(max(1, found))
+        GeometryReader { g in
+            let gaps = CGFloat(max(0, shown.count - 1)) * 3
+            let room: CGFloat = max(0, g.size.width - gaps)
+            HStack(spacing: 3) {
+                ForEach(shown) { c in
+                    RoundedRectangle(cornerRadius: 5).fill(Theme.color(c))
+                        .frame(width: room * CGFloat(Double(model.total(c)) / all))
+                        .help("\(c.title): \(formatBytes(model.total(c)))")
+                }
+            }
+        }
+        .frame(height: 22)
+        .accessibilityHidden(true)
     }
 }
 
@@ -166,6 +257,7 @@ struct Stat: View {
 struct CategoryCard: View {
     @Environment(AppModel.self) private var model
     let category: SweepCategory
+    @State private var hovering = false
     var body: some View {
         let count = model.items[category]?.count ?? 0
         Button { model.pane = .category(category) } label: {
@@ -183,10 +275,12 @@ struct CategoryCard: View {
             }
             .padding(16)
             .frame(maxWidth: .infinity, alignment: .leading)
+            .background(Theme.color(category).opacity(hovering && count > 0 ? 0.14 : 0), in: RoundedRectangle(cornerRadius: 16))
             .panel()
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .onHover { hovering = $0 }
         .disabled(count == 0)
         .opacity(count == 0 ? 0.55 : 1)
     }
