@@ -316,6 +316,13 @@ extension FolderNode {
         return depth >= 2 ? node : nil
     }
 
+    /// The thing directly inside `folder` that is, or contains, this node.
+    public func branch(under folder: FolderNode) -> FolderNode? {
+        var node = self
+        while let up = node.parent { if up === folder { return node }; node = up }
+        return nil
+    }
+
     public func isInside(_ other: FolderNode) -> Bool {
         var next: FolderNode? = self
         while let n = next { if n === other { return true }; next = n.parent }
@@ -339,5 +346,36 @@ public enum BarLayout {
             if small.count + more.count == values.count { return values.map { _ in width / Double(values.count) } }
             small.formUnion(more)
         }
+    }
+}
+
+/// Keeps hover cards on screen and out of the way.
+public enum CardPlacement {
+    /// Just below and right of the pointer, flipping to the other side where there is no room.
+    public static func near(_ p: CGPoint, size: CGSize, in area: CGRect) -> CGPoint {
+        let x = p.x + 20 + size.width <= area.maxX ? p.x + 20 : p.x - 16 - size.width
+        let y = p.y + 22 + size.height <= area.maxY ? p.y + 22 : p.y - 14 - size.height
+        return clamp(CGPoint(x: x, y: y), size, area)
+    }
+
+    /// Next to a tile without covering it if possible. A tile that fills the map gets the card in its far corner.
+    public static func beside(_ target: CGRect?, start: CGPoint, size: CGSize, in area: CGRect) -> CGPoint {
+        guard let t = target else { return clamp(CGPoint(x: start.x + 26, y: start.y - size.height / 2), size, area) }
+        let gap: CGFloat = 12
+        let options = [
+            CGPoint(x: t.maxX + gap, y: t.midY - size.height / 2),
+            CGPoint(x: t.midX - size.width / 2, y: t.maxY + gap),
+            CGPoint(x: t.midX - size.width / 2, y: t.minY - gap - size.height),
+            CGPoint(x: t.minX - gap - size.width, y: t.midY - size.height / 2),
+        ]
+        for option in options {
+            let spot = clamp(option, size, area)
+            if !CGRect(origin: spot, size: size).intersects(t) { return spot }
+        }
+        return clamp(CGPoint(x: t.maxX - gap - size.width, y: t.maxY - gap - size.height), size, area)
+    }
+
+    private static func clamp(_ p: CGPoint, _ size: CGSize, _ area: CGRect) -> CGPoint {
+        CGPoint(x: max(area.minX, min(p.x, area.maxX - size.width)), y: max(area.minY, min(p.y, area.maxY - size.height)))
     }
 }

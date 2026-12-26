@@ -32,7 +32,13 @@ final class MapModel {
     private(set) var loadingSmall = false
 
     private(set) var picked: [ObjectIdentifier: FolderNode] = [:]
-    var hovered: FolderNode?
+    /// Exactly what the pointer is over.
+    private(set) var hovered: FolderNode?
+    /// The same, but held for a moment after leaving, so wires and cards don't blink between neighbours.
+    private(set) var focus: FolderNode?
+    /// Where the pointer is on the map. Nil when pointing at the list.
+    private(set) var pointer: CGPoint?
+    @ObservationIgnored private var letGo: Task<Void, Never>?
     var confirming = false
     private(set) var removing = false
     var report: String?
@@ -90,8 +96,29 @@ final class MapModel {
     }
 
     private func reset() {
-        back = []; forward = []; picked = [:]; small = nil; hovered = nil; report = nil; skipped = []; reasons = [:]
+        back = []; forward = []; picked = [:]; small = nil; dropHover(); report = nil; skipped = []; reasons = [:]
         entryPoints = [:]; zoomPoint = CGPoint(x: 0.5, y: 0.5); zoomingIn = true
+    }
+
+    // MARK: Pointing
+
+    func hover(_ node: FolderNode?, at point: CGPoint? = nil) {
+        letGo?.cancel(); letGo = nil
+        if hovered !== node { hovered = node }
+        guard let node else {
+            letGo = Task {
+                try? await Task.sleep(nanoseconds: 130_000_000)
+                if !Task.isCancelled { dropHover() }
+            }
+            return
+        }
+        if pointer != point { pointer = point }
+        if focus !== node { focus = node }
+    }
+
+    private func dropHover() {
+        letGo?.cancel(); letGo = nil
+        hovered = nil; focus = nil; pointer = nil
     }
 
     // MARK: Moving around
@@ -122,7 +149,7 @@ final class MapModel {
         zoomingIn = !(current?.isInside(node) ?? false)
         let anchor = zoomingIn ? node : (current ?? node)
         zoomPoint = entryPoints[ObjectIdentifier(anchor)] ?? CGPoint(x: 0.5, y: 0.5)
-        current = node; small = nil; loadingSmall = false; hovered = nil; report = nil
+        current = node; small = nil; loadingSmall = false; dropHover(); report = nil
         // Folders with only small things inside would otherwise look empty.
         if node.children.isEmpty && !node.blocked { showSmall() }
     }
@@ -190,7 +217,7 @@ final class MapModel {
                 small?.removeAll { $0 === node }
             }
             skipped = results.filter { $0.problem != nil }
-            picked = [:]; hovered = nil; reasons = [:]
+            picked = [:]; dropHover(); reasons = [:]
             leaveRemovedFolders(tree)
             version += 1
             removing = false
@@ -204,7 +231,7 @@ final class MapModel {
         guard let tree else { return }
         for path in paths { if let node = tree.node(at: path) { tree.remove(node) } }
         picked = picked.filter { isAttached($0.value, tree) }
-        reasons = [:]; hovered = nil; small = nil
+        reasons = [:]; dropHover(); small = nil
         leaveRemovedFolders(tree)
         version += 1
     }

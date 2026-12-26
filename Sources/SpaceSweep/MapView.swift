@@ -133,7 +133,6 @@ struct MapScanning: View {
 }
 
 struct MapBrowser: View {
-    @Environment(AppModel.self) private var model
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let map: MapModel
     let node: FolderNode
@@ -142,24 +141,46 @@ struct MapBrowser: View {
         // Reading this redraws the view after something is removed.
         let version = map.version
         VStack(spacing: 14) {
-            header
-            HStack(spacing: 14) {
-                FolderList(map: map, node: node).frame(width: 330)
-                VStack(spacing: 12) {
-                    ZStack {
-                        TileMapView(map: map, node: node)
-                            .id("\(ObjectIdentifier(node).hashValue)-\(version)")
-                            .transition(zoom)
-                    }
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    Inspector(map: map, node: node)
+            header.zIndex(1)
+            HStack(spacing: 18) {
+                FolderList(map: map, node: node).frame(width: 330).link(\.list)
+                ZStack {
+                    TileMapView(map: map, node: node)
+                        .id("\(ObjectIdentifier(node).hashValue)-\(version)")
+                        .transition(zoom)
                 }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .link(\.canvas)
             }
             .animation(reduceMotion ? .easeOut(duration: 0.15) : Motion.glide, value: ObjectIdentifier(node))
-            footer
+            .overlayPreferenceValue(LinkKey.self) { links in
+                GeometryReader { g in layer(links, g) }
+            }
+            .overlay(alignment: .bottom) {
+                if barShowing {
+                    SelectionBar(map: map).padding(.bottom, 16)
+                        .transition(AnyTransition.opacity.combined(with: .offset(x: 0, y: 70)))
+                }
+            }
+            .animation(reduceMotion ? nil : Motion.glide, value: barShowing)
         }
         .padding(.top, 40)
         .padding([.horizontal, .bottom], 20)
+    }
+
+    private var barShowing: Bool { !map.picked.isEmpty || map.removing || map.report != nil }
+
+    private func layer(_ links: Links, _ g: GeometryProxy) -> some View {
+        let area = CGRect(origin: .zero, size: g.size)
+        let canvas: CGRect = links.canvas.map { g[$0] } ?? area
+        let list: CGRect = links.list.map { g[$0] } ?? area
+        // A row scrolled partly out of view still gets its wire, from the nearest visible edge of the list.
+        let start: CGPoint? = links.row.map { anchor in
+            let r = g[anchor]
+            return CGPoint(x: r.maxX - 2, y: max(list.minY + 84, min(r.midY, list.maxY - 14)))
+        }
+        let target: CGRect? = (links.cell ?? links.tile).map { g[$0] }
+        return LinkLayer(map: map, node: node, start: start, target: target, canvas: canvas, area: area)
     }
 
     /// Opening a folder grows out of the tile that was clicked. Going back settles in from slightly too large.
@@ -200,6 +221,8 @@ struct MapBrowser: View {
                 .fixedSize(horizontal: true, vertical: false)
                 .help("Jump to where most of the space is: \(shortPath(map.path(spot)))")
             }
+            if node.denied > 0 { HiddenChip(count: node.denied) }
+            StorageGauge().zIndex(2)
             Button { map.scan() } label: { Image(systemName: "arrow.clockwise") }
                 .buttonStyle(QuietButton()).disabled(map.removing)
                 .help(scanTime).accessibilityLabel("Scan again")
@@ -212,51 +235,6 @@ struct MapBrowser: View {
     private var scanTime: String {
         guard let tree = map.tree else { return "Scan again" }
         return "Scan again. Last scanned at \(tree.scannedAt.formatted(date: .omitted, time: .shortened))"
-    }
-
-    private var footer: some View {
-        HStack(spacing: 16) {
-            VStack(alignment: .leading, spacing: 6) {
-                HStack {
-                    Text("\(formatBytes(model.space.used)) of \(formatBytes(model.space.total)) used")
-                    Spacer()
-                    Text("\(formatBytes(model.space.free)) available")
-                }
-                .font(.system(size: 12)).monospacedDigit().foregroundStyle(Theme.muted)
-                GrowBar(share: model.space.usedFraction, tint: Theme.mint)
-            }
-            .frame(width: 330)
-            if map.removing {
-                ProgressView().controlSize(.small)
-                Text("Moving to Trash…").font(.system(size: 13))
-            } else if let report = map.report {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(report).font(.system(size: 13, weight: .medium)).lineLimit(2)
-                    if let first = map.skipped.first {
-                        Text("Not moved: \(first.item.name) (\(first.problem ?? ""))\(map.skipped.count > 1 ? " and \(map.skipped.count - 1) more" : "")")
-                            .font(.system(size: 12)).foregroundStyle(Theme.amber).lineLimit(1)
-                    }
-                }
-            } else if map.picked.isEmpty {
-                Text("Tick files or folders in the list to move them to the Trash.")
-                    .font(.system(size: 13)).foregroundStyle(Theme.muted).lineLimit(2)
-            } else {
-                Text("\(map.picked.count) selected, \(formatBytes(map.pickedBytes))")
-                    .font(.system(size: 14, weight: .semibold)).monospacedDigit().rolling(map.pickedBytes)
-            }
-            Spacer()
-            if map.report != nil {
-                Button("Open Trash") { MacBridge.openTrash() }.buttonStyle(QuietButton())
-            }
-            if !map.picked.isEmpty && !map.removing {
-                Button("Clear") { map.clearPicked() }.buttonStyle(QuietButton()).accessibilityLabel("Clear selection")
-                Button("Move to Trash…") { map.confirming = true }
-                    .buttonStyle(PrimaryButton())
-                    .arrive(from: 0.7, rise: 8)
-            }
-        }
-        .frame(height: 46)
-        .animation(reduceMotion ? nil : Motion.snap, value: map.picked.isEmpty)
     }
 }
 
@@ -291,65 +269,27 @@ struct Crumb: View {
     }
 }
 
-/// Describes whatever the pointer is over, or the open folder.
-struct Inspector: View {
-    let map: MapModel
-    let node: FolderNode
-
+/// How much macOS kept hidden from the scan.
+struct HiddenChip: View {
+    let count: Int
+    @State private var hovering = false
     var body: some View {
-        let _ = map.version
-        let shown = map.hovered ?? node
-        let whole: Int64 = max(1, node.bytes)
-        let share: Double = Double(shown.bytes) / Double(whole)
-        HStack(spacing: 12) {
-            Image(nsImage: MacBridge.icon(forPath: map.path(shown))).resizable().frame(width: 32, height: 32).accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(shown.parent == nil ? map.scope.title : shown.name).font(.system(size: 14, weight: .semibold)).lineLimit(1).truncationMode(.middle)
-                Text(subtitle(shown)).font(.system(size: 12)).foregroundStyle(Theme.muted).lineLimit(1).truncationMode(.middle)
+        Button { MacBridge.openFullDiskAccessSettings() } label: {
+            HStack(spacing: 5) {
+                Image(systemName: "eye.slash.fill").font(.system(size: 10))
+                Text("\(count.formatted()) hidden").font(.system(size: 12, weight: .medium)).lineLimit(1)
             }
-            Spacer(minLength: 8)
-            if shown.denied > 0 {
-                Button { MacBridge.openFullDiskAccessSettings() } label: {
-                    HStack(spacing: 5) {
-                        Image(systemName: "eye.slash.fill").font(.system(size: 10))
-                        Text("\(shown.denied.formatted()) hidden").font(.system(size: 12, weight: .medium)).lineLimit(1)
-                    }
-                    .foregroundStyle(Theme.amber)
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 5)
-                    .background(Theme.amber.opacity(0.15), in: Capsule())
-                }
-                .buttonStyle(.plain)
-                .fixedSize()
-                .help("macOS blocked \(shown.denied.formatted()) folders in here, so the real size is larger. Click to open Full Disk Access settings.")
-            }
-            VStack(alignment: .trailing, spacing: 5) {
-                HStack(spacing: 6) {
-                    if shown !== node {
-                        Text(share < 0.01 ? "under 1%" : "\(Int((share * 100).rounded()))%").font(.system(size: 12)).foregroundStyle(Theme.muted)
-                    }
-                    Text(formatBytes(shown.bytes)).font(.system(size: 16, weight: .bold, design: .rounded))
-                }
-                .monospacedDigit()
-                .lineLimit(1)
-                ZStack(alignment: .leading) {
-                    Capsule().fill(Color.white.opacity(0.09)).frame(width: 130, height: 4)
-                    Capsule().fill(Theme.accent).frame(width: max(4, 130 * CGFloat(min(1, share))), height: 4)
-                }
-                .accessibilityHidden(true)
-            }
-            .fixedSize()
+            .foregroundStyle(Theme.amber)
+            .padding(.horizontal, 11)
+            .frame(height: 32)
+            .background(Theme.amber.opacity(hovering ? 0.26 : 0.15), in: Capsule())
+            .contentShape(Capsule())
         }
-        .padding(.horizontal, 14)
-        .frame(height: 58)
-        .panel()
-        .animation(Motion.snap, value: map.hovered.map { ObjectIdentifier($0) })
-    }
-
-    private func subtitle(_ n: FolderNode) -> String {
-        let changed = "changed \(n.modified.formatted(date: .abbreviated, time: .omitted))"
-        if n.parent != nil, n !== node, let why = map.blockReason(n), why != "Outside your home folder" { return why }
-        return n.isFolder ? "\(n.items.formatted()) items, \(changed)" : "File, \(changed)"
+        .buttonStyle(.plain)
+        .fixedSize()
+        .onHover { hovering = $0 }
+        .animation(Motion.snap, value: hovering)
+        .help("macOS blocked \(count.formatted()) folders in here, so the real size is larger. Click to open Full Disk Access settings.")
     }
 }
 
@@ -358,6 +298,7 @@ struct Inspector: View {
 struct FolderList: View {
     let map: MapModel
     let node: FolderNode
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         let _ = map.version // Redraws the list after something is removed.
@@ -374,6 +315,7 @@ struct FolderList: View {
             }
             .padding(14)
             Rectangle().fill(Theme.line).frame(height: 1)
+            ScrollViewReader { scroller in
             ScrollView {
                 LazyVStack(spacing: 2) {
                     ForEach(Array(node.children.enumerated()), id: \.element.id) { i, child in
@@ -384,6 +326,13 @@ struct FolderList: View {
                     if !node.blocked && node.children.isEmpty && node.smallCount == 0 { note("This folder is empty.") }
                 }
                 .padding(8)
+                .padding(.bottom, map.picked.isEmpty && map.report == nil ? 0 : 76)
+            }
+            // Pointing at a tile brings its row into view, so the wire has somewhere to go.
+            .onChange(of: map.focus?.branch(under: node).map { ObjectIdentifier($0) }) { _, row in
+                guard let row, map.pointer != nil else { return }
+                withAnimation(reduceMotion ? nil : Motion.glide) { scroller.scrollTo(row) }
+            }
             }
             .id(ObjectIdentifier(node))
             .transition(.opacity)
@@ -438,7 +387,7 @@ struct FolderRow: View {
 
     var body: some View {
         let reason = map.blockReason(node)
-        let lit = map.hovered?.isInside(node) ?? false
+        let lit = map.focus?.isInside(node) ?? false
         let picked = map.isPicked(node)
         let fill: Color = picked ? Theme.coral.opacity(0.22) : (lit ? tint.opacity(0.20) : Color.clear)
         let nudge: CGFloat = lit && !reduceMotion ? 3 : 0
@@ -477,11 +426,12 @@ struct FolderRow: View {
         .padding(.horizontal, 8)
         .padding(.vertical, 7)
         .background(fill, in: RoundedRectangle(cornerRadius: 10))
+        .link(\.row, when: lit)
         .offset(x: nudge, y: 0)
         .animation(Motion.snap, value: lit)
         .animation(Motion.snap, value: picked)
         .onHover { inside in
-            if inside { map.hovered = node } else if map.hovered === node { map.hovered = nil }
+            if inside { map.hover(node) } else if map.hovered === node { map.hover(nil) }
         }
         .contextMenu { Button("Show in Finder") { MacBridge.reveal(map.path(node)) } }
     }
@@ -516,6 +466,7 @@ struct TileMapView: View {
                 }
                 if let rest = plan.rest {
                     RestTile(bytes: plan.restBytes, count: plan.restCount, size: CGSize(width: max(1, rest.width - 6), height: max(1, rest.height - 6)))
+                        .modifier(RestLink(map: map, node: node, tiles: Set(plan.tiles.map(\.id))))
                         .arrive(0.3, from: 0.88, rise: 0)
                         .offset(x: rest.minX + 3, y: rest.minY + 3)
                 }
@@ -526,7 +477,7 @@ struct TileMapView: View {
             .onContinuousHover { phase in
                 switch phase {
                 case .active(let point): track(point, blocks)
-                case .ended: if map.hovered != nil { map.hovered = nil }
+                case .ended: map.hover(nil)
                 }
             }
         }
@@ -538,7 +489,7 @@ struct TileMapView: View {
             let local = CGPoint(x: p.x - b.tile.frame.minX - 3, y: p.y - b.tile.frame.minY - 3)
             found = b.cells.first { $0.frame.contains(local) }?.node ?? b.tile.node
         }
-        if map.hovered !== found { map.hovered = found }
+        map.hover(found, at: p)
     }
 
     private func block(_ t: TilePlan.Tile) -> Block {
@@ -562,7 +513,7 @@ struct BlockView: View {
 
     var body: some View {
         let node = block.tile.node, size = block.size
-        let lit = map.hovered?.isInside(node) ?? false
+        let lit = map.focus?.isInside(node) ?? false
         let picked = map.isPicked(node)
         let top: Double = lit ? 0.62 : 0.48
         let low: Double = lit ? 0.32 : 0.18
@@ -595,6 +546,7 @@ struct BlockView: View {
             label(node, size).allowsHitTesting(false)
         }
         .frame(width: size.width, height: size.height, alignment: .topLeading)
+        .link(\.tile, when: lit)
         .clipShape(shape)
         .overlay(shape.strokeBorder(rim, lineWidth: 1).allowsHitTesting(false))
         .overlay(shape.strokeBorder(Theme.coral.opacity(picked ? 1 : 0), lineWidth: 3).allowsHitTesting(false))
@@ -672,7 +624,7 @@ struct CellView: View {
     let action: () -> Void
 
     var body: some View {
-        let lit = map.hovered === node
+        let lit = map.focus === node
         let picked = map.isPicked(node)
         let roomy = size.width > 84 && size.height > 56
         let shape = RoundedRectangle(cornerRadius: 8)
@@ -693,6 +645,7 @@ struct CellView: View {
                 }
             }
             .frame(width: size.width, height: size.height)
+            .link(\.cell, when: lit)
             .overlay(shape.strokeBorder(edge, lineWidth: picked ? 2 : 1))
             .contentShape(Rectangle())
         }
@@ -713,6 +666,21 @@ struct TileMenu: View {
         if map.blockReason(node) == nil {
             Button(map.isPicked(node) ? "Deselect" : "Select for Trash") { map.toggle(node) }
         }
+    }
+}
+
+/// Lets the "smaller items" tile be the far end of the wire for rows that have no tile of their own.
+struct RestLink: ViewModifier {
+    let map: MapModel
+    let node: FolderNode
+    let tiles: Set<ObjectIdentifier>
+    func body(content: Content) -> some View {
+        let row = map.focus?.branch(under: node)
+        let lit = row.map { !tiles.contains(ObjectIdentifier($0)) } ?? false
+        content
+            .link(\.tile, when: lit)
+            .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(Color.white.opacity(lit ? 0.6 : 0), lineWidth: 1))
+            .animation(Motion.snap, value: lit)
     }
 }
 
@@ -737,7 +705,6 @@ struct RestTile: View {
             }
         }
         .frame(width: size.width, height: size.height)
-        .help("\(count.formatted()) smaller items, \(formatBytes(bytes))")
         .accessibilityElement(children: .combine)
     }
 }

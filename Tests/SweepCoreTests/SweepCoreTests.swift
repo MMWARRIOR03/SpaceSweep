@@ -215,6 +215,22 @@ final class SweepCoreTests: XCTestCase {
         XCTAssertNil(t.node(at: home + "/u/me/a")?.hotspot)
         let deep = t.node(at: home + "/u/me/a/deep")!
         XCTAssertTrue(deep.isInside(t.root)); XCTAssertFalse(t.root.isInside(deep))
+        XCTAssertEqual(deep.branch(under: t.node(at: home + "/u/me")!)?.name, "a"); XCTAssertNil(t.root.branch(under: deep))
+    }
+
+    func testHoverCardsStayOnScreenAndClearOfTheirTile() {
+        let area = CGRect(x: 340, y: 0, width: 560, height: 480), size = CGSize(width: 280, height: 150)
+        for x in stride(from: 340.0, through: 900, by: 70) { for y in stride(from: 0.0, through: 480, by: 60) {
+            let p = CGPoint(x: x, y: y)
+            let near = CGRect(origin: CardPlacement.near(p, size: size, in: area), size: size)
+            XCTAssertTrue(area.contains(near), "\(p)"); XCTAssertFalse(near.contains(p), "\(p)")
+        } }
+        for t in [CGRect(x: 340, y: 0, width: 200, height: 480), CGRect(x: 840, y: 440, width: 60, height: 40), CGRect(x: 340, y: 0, width: 560, height: 300),
+                  CGRect(x: 600, y: 200, width: 40, height: 40)] {
+            let card = CGRect(origin: CardPlacement.beside(t, start: .zero, size: size, in: area), size: size)
+            XCTAssertTrue(area.contains(card)); XCTAssertFalse(card.intersects(t), "\(t)")
+        }
+        for t in [area, nil] { XCTAssertTrue(area.contains(CGRect(origin: CardPlacement.beside(t, start: .zero, size: size, in: area), size: size))) }
     }
 
     func testBarKeepsSmallPartsVisible() {
