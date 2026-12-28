@@ -73,19 +73,42 @@ struct CategoryView: View {
         }
     }
 
+    /// Clears this category only. Clearing everything is still here, but secondary.
     private var footer: some View {
-        HStack {
-            Text("\(formatBytes(model.selectedBytes)) selected across all categories")
-                .font(.system(size: 13)).monospacedDigit().foregroundStyle(Theme.muted)
-                .rolling(model.selectedBytes)
-            Spacer()
-            Button("Review and Clear…") { model.confirming = true }
-                .buttonStyle(PrimaryButton())
-                .disabled(model.selected.isEmpty || model.cleaning)
+        let here = model.selectedTotal(category)
+        let elsewhere = model.selectedBytes - here
+        let choices = (model.items[category] ?? []).filter { $0.risk != .guided }
+        return HStack(spacing: 12) {
+            if choices.isEmpty {
+                Text("Remove these in their own app.").font(.system(size: 13)).foregroundStyle(Theme.muted)
+                Spacer()
+            } else {
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(here > 0 ? "\(formatBytes(here)) selected here" : "Nothing selected here")
+                        .font(.system(size: 14, weight: .semibold)).rolling(here)
+                    if elsewhere > 0 {
+                        Text("\(formatBytes(elsewhere)) selected in other categories stays as it is")
+                            .font(.system(size: 12)).foregroundStyle(Theme.muted)
+                    }
+                }
+                .monospacedDigit()
+                .lineLimit(1)
+                Spacer()
+                if here == 0 {
+                    Button("Select All") { model.setSelected(choices, true) }.buttonStyle(QuietButton())
+                } else if elsewhere > 0 {
+                    Button("Clear Everything Selected…") { model.askToClear() }.buttonStyle(QuietButton())
+                }
+                Button("Clear \(category.title)…") { model.askToClear(only: category) }
+                    .buttonStyle(PrimaryButton())
+                    .disabled(here == 0 || model.cleaning)
+            }
         }
+        .frame(minHeight: 42)
         .padding(.horizontal, 28)
-        .padding(.vertical, 14)
+        .padding(.vertical, 12)
         .background(Color.black.opacity(0.2))
+        .animation(Motion.snap, value: here == 0)
     }
 }
 
@@ -148,11 +171,21 @@ struct ConfirmSheet: View {
     @State private var mode: RemovalMode = .trash
 
     var body: some View {
-        let chosen = model.selectedItems.sorted { $0.size > $1.size }
+        let only = model.clearing
+        let chosen = model.selectedItems(only: only).sorted { $0.size > $1.size }
+        let bytes: Int64 = chosen.reduce(0) { $0 + $1.size }
+        let others: Int64 = model.selectedBytes - bytes
         let running = MacBridge.runningApps(using: chosen)
         let review = chosen.filter { $0.risk == .review }.count
         VStack(alignment: .leading, spacing: 16) {
-            Text("Clear \(formatBytes(model.selectedBytes))?").font(.system(size: 22, weight: .bold))
+            VStack(alignment: .leading, spacing: 4) {
+                Text(only.map { "Clear \(formatBytes(bytes)) from \($0.title)?" } ?? "Clear \(formatBytes(bytes))?")
+                    .font(.system(size: 22, weight: .bold))
+                if only != nil && others > 0 {
+                    Text("Only this category. The \(formatBytes(others)) selected elsewhere won’t be touched.")
+                        .font(.system(size: 13)).foregroundStyle(Theme.muted)
+                }
+            }
             ScrollView {
                 LazyVStack(spacing: 0) {
                     ForEach(chosen) { item in

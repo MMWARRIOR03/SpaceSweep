@@ -150,3 +150,12 @@ public struct Cleaner: Sendable {
         }
     }
 }
+
+/// Works out exactly which items a clean-up covers.
+public enum SweepSelection {
+    /// Ticked items, from one category or from all of them. Guided items are never included.
+    public static func targets(in items: [SweepCategory: [SweepItem]], ticked: Set<String>, only category: SweepCategory? = nil) -> [SweepItem] {
+        let categories = category.map { [$0] } ?? SweepCategory.allCases
+        return categories.flatMap { items[$0] ?? [] }.filter { ticked.contains($0.id) && $0.risk != .guided }
+    }
+}

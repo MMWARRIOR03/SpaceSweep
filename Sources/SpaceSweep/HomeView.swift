@@ -241,7 +241,7 @@ struct ResultsView: View {
                     Spacer()
                     HStack(spacing: 12) {
                         Button("Scan Again") { model.startScan() }.buttonStyle(QuietButton())
-                        Button("Review and Clear…") { model.confirming = true }
+                        Button("Clear All Selected…") { model.askToClear() }
                             .buttonStyle(PrimaryButton())
                             .disabled(model.selected.isEmpty)
                     }
@@ -421,7 +421,9 @@ struct CategoryCard: View {
                 }
                 VStack(alignment: .leading, spacing: 3) {
                     Text(category.title).font(.system(size: 14, weight: .semibold))
-                    Text(detail(count)).font(.system(size: 12)).foregroundStyle(Theme.muted)
+                    Text(items(count)).font(.system(size: 12)).foregroundStyle(Theme.muted)
+                    // A space keeps every card the same height.
+                    Text(selection(count)).font(.system(size: 12)).monospacedDigit().foregroundStyle(Theme.muted)
                 }
             }
             .padding(16)
@@ -432,6 +434,7 @@ struct CategoryCard: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .overlay(alignment: .bottomTrailing) { action(count).padding(14) }
         .shadow(color: tint.opacity(glow), radius: 18, y: 6)
         .scaleEffect(grow)
         .opacity(strength)
@@ -445,12 +448,31 @@ struct CategoryCard: View {
         .disabled(count == 0)
     }
 
-    private func detail(_ count: Int) -> String {
-        if count == 0 { return "Nothing found" }
-        let items = count == 1 ? "1 item" : "\(count) items"
-        if category == .machines { return items }
+    /// Clears just this category, or opens it when nothing in it is selected yet.
+    @ViewBuilder
+    private func action(_ count: Int) -> some View {
+        if count > 0 && category != .machines {
+            if model.selectedTotal(category) > 0 {
+                Button("Clear…") { model.askToClear(only: category) }
+                    .buttonStyle(QuietButton())
+                    .accessibilityLabel("Clear \(category.title) only")
+            } else {
+                Button("Choose") { model.pane = .category(category) }
+                    .buttonStyle(QuietButton())
+                    .accessibilityLabel("Choose what to clear from \(category.title)")
+            }
+        }
+    }
+
+    private func items(_ count: Int) -> String {
+        count == 0 ? "Nothing found" : (count == 1 ? "1 item" : "\(count) items")
+    }
+
+    private func selection(_ count: Int) -> String {
+        if count == 0 { return " " }
+        if category == .machines { return "Remove in their own app" }
         let chosen = model.selectedTotal(category)
-        return chosen > 0 ? "\(items), \(formatBytes(chosen)) selected" : "\(items), none selected"
+        return chosen > 0 ? "\(formatBytes(chosen)) selected" : "None selected"
     }
 }
 
@@ -463,7 +485,7 @@ struct CleaningView: View {
                     .font(.system(size: 30, weight: .bold, design: .rounded)).monospacedDigit()
                     .rolling(model.cleanedCount)
             }
-            Text("Clearing your selection").font(.system(size: 20, weight: .semibold))
+            Text(model.clearing.map { "Clearing \($0.title)" } ?? "Clearing your selection").font(.system(size: 20, weight: .semibold))
             Text("Keep SpaceSweep open until this finishes.").font(.system(size: 13)).foregroundStyle(Theme.muted)
         }
     }
@@ -514,7 +536,7 @@ struct DoneView: View {
                 if summary.mode == .trash && !summary.removed.isEmpty {
                     Button("Open Trash") { MacBridge.openTrash() }.buttonStyle(QuietButton())
                 }
-                Button("Done") { model.summary = nil }.buttonStyle(PrimaryButton()).keyboardShortcut(.defaultAction)
+                Button("Done") { model.finish() }.buttonStyle(PrimaryButton()).keyboardShortcut(.defaultAction)
             }
         }
         .padding(40)

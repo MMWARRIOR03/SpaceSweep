@@ -21,6 +21,7 @@ SpaceSweep finds caches, build output, old installers, large files and virtual m
 - **Disk Map:** scans your home folder or the whole disk once, then lets you move through every folder instantly. A list sits beside a map where bigger tiles use more space, and large tiles show what is inside them. Point at anything and a wire joins its row to its tile, with a card of details beside it. **Go to** jumps straight to the folder where most of the space is.
 - **Linked results:** point at the results bar to see what each colour is and light up its card, or the other way round.
 - **Clear labels:** every item says what it is and how to get it back.
+- **Clear one type at a time:** each category has its own Clear button that leaves your choices in the others alone. You can also clear everything selected at once.
 - **Review before removing:** you see the full list, get a warning about open apps that use those files, and choose Trash or permanent deletion.
 - **Lively, not distracting:** animations stop when Reduce Motion is on in System Settings.
 - **Real sizes:** measures space used on disk, so sparse files such as Docker's disk image and hard links are not overcounted.

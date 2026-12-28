@@ -344,6 +344,23 @@ final class SweepCoreTests: XCTestCase {
         XCTAssertEqual(Cleaner(home: home).remove(a, mode: .permanent)[0].problem, "Already gone")
     }
 
+    func testClearingOneTypeLeavesTheOthersAlone() {
+        file("Library/Caches/a/x", mb: 2); file("Library/Logs/b/x", mb: 2)
+        file("Downloads/One.dmg", mb: 2); file("Downloads/Two.pkg", mb: 2); file("Virtual Machines.localized/W.vmwarevm/d", mb: 2)
+        var items: [SweepCategory: [SweepItem]] = [:]
+        for c in SweepCategory.allCases { items[c] = scan(c) }
+        // Everything ticked except one installer.
+        let ticked = Set(items.values.joined().map(\.id)).subtracting([home + "/Downloads/Two.pkg"])
+        let picked = SweepSelection.targets(in: items, ticked: ticked, only: .installers)
+        XCTAssertEqual(picked.map(\.name), ["One.dmg"])
+        XCTAssertNil(Cleaner(home: home).remove(picked, mode: .permanent)[0].problem)
+        XCTAssertFalse(fm.fileExists(atPath: home + "/Downloads/One.dmg"))
+        for kept in ["Downloads/Two.pkg", "Library/Caches/a/x", "Library/Logs/b/x"] { XCTAssertTrue(fm.fileExists(atPath: home + "/" + kept), kept) }
+        XCTAssertEqual(Set(SweepSelection.targets(in: items, ticked: ticked).map(\.name)), ["a", "b", "One.dmg"])
+        XCTAssertTrue(SweepSelection.targets(in: items, ticked: ticked, only: .machines).isEmpty)
+        XCTAssertTrue(SweepSelection.targets(in: items, ticked: [], only: .caches).isEmpty)
+    }
+
     func testTrashModeNeverDeletes() {
         file("Library/Caches/a/x", mb: 2)
         let r = Cleaner(home: home, trash: { _ in throw SafetyError(reason: "no trash") }).remove(scan(.caches), mode: .trash)

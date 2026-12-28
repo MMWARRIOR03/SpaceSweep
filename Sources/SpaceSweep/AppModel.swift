@@ -21,6 +21,8 @@ func inBackground<T: Sendable>(_ work: @escaping @Sendable () -> T) async -> T {
 
 struct CleanSummary {
     let mode: RemovalMode
+    /// The one category that was cleared, or nil for everything selected.
+    let only: SweepCategory?
     let removed: [SweepItem]
     let skipped: [RemovalResult]
     var bytes: Int64 { removed.reduce(0) { $0 + $1.size } }
@@ -42,6 +44,8 @@ final class AppModel {
     private(set) var fullDiskAccess = MacBridge.hasFullDiskAccess
 
     var confirming = false
+    /// What the confirmation covers: one category, or nil for everything selected.
+    private(set) var clearing: SweepCategory?
     private(set) var cleaning = false
     private(set) var cleanedCount = 0
     private(set) var cleaningTotal = 0
@@ -68,7 +72,10 @@ final class AppModel {
     // MARK: Totals
 
     var allItems: [SweepItem] { SweepCategory.allCases.flatMap { items[$0] ?? [] } }
-    var selectedItems: [SweepItem] { allItems.filter { selected.contains($0.id) } }
+    var selectedItems: [SweepItem] { selectedItems(only: nil) }
+    func selectedItems(only category: SweepCategory?) -> [SweepItem] {
+        SweepSelection.targets(in: items, ticked: selected, only: category)
+    }
     var selectedBytes: Int64 { selectedItems.reduce(0) { $0 + $1.size } }
     func total(_ c: SweepCategory) -> Int64 { (items[c] ?? []).reduce(0) { $0 + $1.size } }
     func selectedTotal(_ c: SweepCategory) -> Int64 {
@@ -138,8 +145,22 @@ final class AppModel {
 
     // MARK: Cleaning
 
+    /// Asks before clearing. Pass a category to leave every other category alone.
+    func askToClear(only category: SweepCategory? = nil) {
+        guard !cleaning, phase == .ready, !selectedItems(only: category).isEmpty else { return }
+        clearing = category
+        confirming = true
+    }
+
+    /// Closes the finished screen, going back to the category that was cleared if anything is left in it.
+    func finish() {
+        let only = summary?.only
+        summary = nil
+        if let only, !(items[only] ?? []).isEmpty { pane = .category(only) }
+    }
+
     func clean(_ mode: RemovalMode) {
-        let targets = selectedItems
+        let only = clearing, targets = selectedItems(only: only)
         confirming = false
         guard !targets.isEmpty, !cleaning else { return }
         cleaning = true
@@ -158,7 +179,7 @@ final class AppModel {
             for c in SweepCategory.allCases { items[c]?.removeAll { gone.contains($0.id) } }
             selected.subtract(gone)
             map.forget(removed.map(\.path))
-            summary = CleanSummary(mode: mode, removed: removed, skipped: results.filter { $0.problem != nil })
+            summary = CleanSummary(mode: mode, only: only, removed: removed, skipped: results.filter { $0.problem != nil })
             cleaning = false
             refreshStatus()
         }
